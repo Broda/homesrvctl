@@ -6,7 +6,7 @@ from pathlib import Path
 
 import typer
 
-from homesrvctl.config import load_stack_config_data, load_stack_settings, stack_config_path
+from homesrvctl.config import find_compose_file, load_stack_config_data, load_stack_settings, stack_config_path
 from homesrvctl.models import HomesrvctlConfig
 from homesrvctl.state.models import StackSnapshot
 from homesrvctl.state.store import StateStore
@@ -102,15 +102,17 @@ def list_stacks_live(config: HomesrvctlConfig) -> StackListResult:
             generated_at=_generated_at(),
             error=f"Sites root does not exist: {config.sites_root}",
         )
-    sites = [
-        StackListItem(
-            hostname=child.name,
-            compose=(child / "docker-compose.yml").exists(),
-            stack_dir=child,
-            compose_file=(child / "docker-compose.yml") if (child / "docker-compose.yml").exists() else None,
+    sites = []
+    for child in iter_stack_dirs(config):
+        compose_file = find_compose_file(child)
+        sites.append(
+            StackListItem(
+                hostname=child.name,
+                compose=compose_file is not None,
+                stack_dir=child,
+                compose_file=compose_file,
+            )
         )
-        for child in iter_stack_dirs(config)
-    ]
     return StackListResult(
         ok=True,
         source="live",
@@ -223,7 +225,7 @@ def inspect_stack(config: HomesrvctlConfig, hostname: str) -> tuple[StackSnapsho
         raise typer.BadParameter(f"hostname directory does not exist: {stack_dir}")
 
     issues: list[str] = []
-    compose_file = stack_dir / "docker-compose.yml"
+    compose_file = find_compose_file(stack_dir)
     has_stack_config = stack_config_path(stack_dir).exists()
     local_data = load_stack_config_data(stack_dir)
     scaffold = local_data.get("scaffold", {})
@@ -246,8 +248,8 @@ def inspect_stack(config: HomesrvctlConfig, hostname: str) -> tuple[StackSnapsho
     snapshot = StackSnapshot(
         hostname=valid_hostname,
         stack_dir=stack_dir,
-        compose_file=compose_file if compose_file.exists() else None,
-        has_compose=compose_file.exists(),
+        compose_file=compose_file,
+        has_compose=compose_file is not None,
         has_stack_config=has_stack_config,
         scaffold_kind=str(scaffold["kind"]) if scaffold.get("kind") else None,
         scaffold_template=(

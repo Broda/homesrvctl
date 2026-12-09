@@ -330,6 +330,10 @@ def _runtime_payload(runtime, ok: bool, dry_run: bool | None = None) -> dict[str
         "reload_command": runtime.reload_command,
         "logs_command": runtime.logs_command,
     }
+    if getattr(runtime, "container_name", None):
+        payload["container_name"] = runtime.container_name
+    if getattr(runtime, "compose_file", None):
+        payload["compose_file"] = runtime.compose_file
     if dry_run is not None:
         payload["dry_run"] = dry_run
     return payload

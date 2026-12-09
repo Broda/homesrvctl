@@ -152,6 +152,113 @@ def test_build_validate_report_uses_cloudflare_api_tunnel_lookup(monkeypatch, tm
     assert "resolved to 11111111-2222-4333-8444-555555555555 via API" in indexed["configured tunnel"].detail
 
 
+def test_check_tunnel_reference_fails_explicitly_without_cloudflared_tunnel_info(monkeypatch, tmp_path: Path) -> None:
+    cloudflared_config = tmp_path / "cloudflared.yml"
+    cloudflared_config.write_text("ingress:\n  - service: http_status:404\n", encoding="utf-8")
+    config = HomesrvctlConfig(
+        tunnel_name="homesrvctl-tunnel",
+        sites_root=tmp_path / "sites",
+        docker_network="web",
+        traefik_url="http://localhost:80",
+        cloudflared_config=cloudflared_config,
+    )
+
+    def fail_if_called(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        raise AssertionError("cloudflared tunnel info fallback should not be invoked")
+
+    monkeypatch.setattr(validate_cmd, "run_command", fail_if_called)
+
+    check = validate_cmd._check_tunnel_reference(config)
+
+    assert check.ok is False
+    assert "not found in cloudflared config or Cloudflare API" in check.detail
+
+
+def test_build_validate_report_accepts_docker_cloudflared_without_host_binary(monkeypatch, tmp_path: Path) -> None:
+    cloudflared_config = tmp_path / "cloudflared.yml"
+    cloudflared_config.write_text(
+        "tunnel: 1234-uuid\ningress:\n  - hostname: example.com\n    service: http://localhost:80\n  - service: http_status:404\n",
+        encoding="utf-8",
+    )
+    config = HomesrvctlConfig(
+        tunnel_name="homesrvctl-tunnel",
+        sites_root=tmp_path / "sites",
+        docker_network="web",
+        traefik_url="http://localhost:80",
+        cloudflared_config=cloudflared_config,
+    )
+
+    def fake_run_command(command: list[str], cwd: Path | None = None, dry_run: bool = False, quiet: bool = False) -> CommandResult:
+        if command[:3] == ["docker", "compose", "version"]:
+            return CommandResult(command, 0, "Docker Compose version v5.1.1", "")
+        if command[:3] == ["docker", "network", "inspect"]:
+            return CommandResult(command, 0, '"web"', "")
+        if command[:2] == ["docker", "ps"]:
+            return CommandResult(command, 0, "traefik", "")
+        raise AssertionError(f"unexpected command: {command}")
+
+    def fake_urlopen(request, timeout: int = 3):  # noqa: ANN001
+        raise urllib.error.HTTPError(url=config.traefik_url, code=404, msg="Not Found", hdrs=None, fp=None)
+
+    monkeypatch.setattr(validate_cmd, "command_exists", lambda binary: binary == "docker")
+    monkeypatch.setattr(validate_cmd, "run_command", fake_run_command)
+    monkeypatch.setattr(
+        validate_cmd,
+        "detect_cloudflared_runtime",
+        lambda quiet=False: CloudflaredRuntime(
+            mode="docker",
+            active=True,
+            detail="docker compose service cloudflared (cloudflared-production) is running",
+            restart_command=["docker", "compose", "-f", "/srv/homesrvctl/cloudflared/compose.yml", "restart", "cloudflared"],
+        ),
+    )
+    monkeypatch.setattr(validate_cmd.urllib.request, "urlopen", fake_urlopen)
+
+    checks = validate_cmd.build_validate_report(config)
+    indexed = {check.name: check for check in checks}
+
+    assert indexed["cloudflared binary"].ok is True
+    assert "using Docker cloudflared runtime" in indexed["cloudflared binary"].detail
+    assert indexed["cloudflared service"].ok is True
+
+
+def test_build_hostname_doctor_report_discovers_compose_yml(monkeypatch, tmp_path: Path) -> None:
+    stack_dir = tmp_path / "sites" / "example.com"
+    stack_dir.mkdir(parents=True)
+    (stack_dir / "compose.yml").write_text("services: {}\n", encoding="utf-8")
+    cloudflared_config = tmp_path / "cloudflared.yml"
+    cloudflared_config.write_text(
+        "tunnel: 1234-uuid\ningress:\n  - hostname: example.com\n    service: http://localhost:80\n  - service: http_status:404\n",
+        encoding="utf-8",
+    )
+    config = HomesrvctlConfig(
+        tunnel_name="homesrvctl-tunnel",
+        sites_root=tmp_path / "sites",
+        docker_network="web",
+        traefik_url="http://localhost:80",
+        cloudflared_config=cloudflared_config,
+    )
+
+    def fake_run_command(command: list[str], cwd: Path | None = None, dry_run: bool = False, quiet: bool = False) -> CommandResult:
+        if command[:4] == ["docker", "compose", "ps", "--format"]:
+            assert cwd == stack_dir
+            return CommandResult(command, 0, "[]", "")
+        raise AssertionError(f"unexpected command: {command}")
+
+    def fake_urlopen(request, timeout: int = 3):  # noqa: ANN001
+        raise urllib.error.HTTPError(url=request.full_url, code=200, msg="OK", hdrs=None, fp=None)
+
+    monkeypatch.setattr(validate_cmd, "run_command", fake_run_command)
+    monkeypatch.setattr(validate_cmd.urllib.request, "urlopen", fake_urlopen)
+
+    checks = validate_cmd.build_hostname_doctor_report(config, "example.com")
+    indexed = {check.name: check for check in checks}
+
+    assert indexed["docker-compose.yml"].ok is True
+    assert indexed["docker-compose.yml"].detail == str(stack_dir / "compose.yml")
+    assert indexed["docker compose ps"].ok is True
+
+
 def test_build_hostname_doctor_report(monkeypatch, tmp_path: Path) -> None:
     stack_dir = tmp_path / "sites" / "example.com"
     stack_dir.mkdir(parents=True)

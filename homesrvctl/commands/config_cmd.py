@@ -112,6 +112,8 @@ def config_show(
     global_payload = {
         "tunnel_name": config.tunnel_name,
         "sites_root": str(config.sites_root),
+        "apps_root": str(config.apps_root),
+        "volumes_root": str(config.volumes_root),
         "docker_network": config.docker_network,
         "traefik_url": config.traefik_url,
         "cloudflared_config": str(config.cloudflared_config),
@@ -188,6 +190,8 @@ def config_show(
     info("Global configuration:")
     typer.echo(f"  tunnel_name: {config.tunnel_name}")
     typer.echo(f"  sites_root: {config.sites_root}")
+    typer.echo(f"  apps_root: {config.apps_root}")
+    typer.echo(f"  volumes_root: {config.volumes_root}")
     typer.echo(f"  docker_network: {config.docker_network}")
     typer.echo(f"  traefik_url: {config.traefik_url}")
     typer.echo(f"  cloudflared_config: {config.cloudflared_config}")

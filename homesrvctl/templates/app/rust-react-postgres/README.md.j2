@@ -36,9 +36,9 @@ It keeps the existing homesrvctl operating model:
 - Postgres is reachable only on the private `internal` network.
 - The generated Rust API container listens on port `{{ ports.api }}`, and the generated Postgres container listens on port `{{ ports.postgres }}`.
 
-## ARM notes
+## Multi-architecture notes
 
-The generated stack uses official multi-architecture images (`node`, `nginx`, `rust`, `debian`, and `postgres`) so it stays friendly to Raspberry Pi hosts without extra template changes.
+The generated stack uses official multi-architecture images (`node`, `nginx`, `rust`, `debian`, and `postgres`) so it works cleanly across x86_64 VPS and ARM64 Linux servers without extra template changes.
 
 ## Node.js security updates
 

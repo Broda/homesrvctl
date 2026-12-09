@@ -92,7 +92,7 @@ def test_assess_bootstrap_classifies_fresh_host(monkeypatch, tmp_path: Path) -> 
     assert assessment.bootstrap_ready is False
     assert "docker binary is missing" in assessment.issues
     assert assessment.next_steps[-1] == (
-        "`homesrvctl bootstrap apply` is not shipped yet; use this assessment to prepare the host manually."
+        "Run the shipped bootstrap slices (`bootstrap runtime`, `bootstrap tunnel`, `bootstrap wiring`, then `bootstrap validate`) to converge the host."
     )
 
 
@@ -286,6 +286,7 @@ def test_validate_bootstrap_reports_ready_baseline(monkeypatch, tmp_path: Path) 
     assert validation.ok is True
     assert validation.validation_state == "ready"
     assert validation.bootstrap_ready is True
+    assert validation.detail == "bootstrap baseline is ready for stack operations and domain onboarding"
     assert validation.validate_blocking_failures == 0
     assert validation.tunnel["ok"] is True
     assert validation.cloudflared_setup["setup_state"] == "ready"
@@ -736,14 +737,72 @@ def test_provision_bootstrap_wiring_converges_shared_config_and_service(monkeypa
         lambda command, dry_run=False: seen_commands.append(tuple(command)),
     )
 
-    provisioned = bootstrap.provision_bootstrap_wiring(config_path)
+    provisioned = bootstrap.provision_bootstrap_wiring(config_path, runtime="systemd")
 
     assert provisioned.ok is True
+    assert provisioned.runtime_mode == "systemd"
     assert provisioned.systemd_mode == "unit"
     assert provisioned.systemd_written is True
     assert Path(provisioned.cloudflared_config_path).exists()
     assert Path(provisioned.credentials_path).exists()
     assert any(command[:3] == ("systemctl", "enable", "--now") for command in seen_commands)
+
+
+def test_provision_bootstrap_wiring_defaults_to_docker_compose(monkeypatch, tmp_path: Path) -> None:
+    config_path = tmp_path / "home" / ".config" / "homesrvctl" / "config.yml"
+    source_cloudflared = tmp_path / "legacy" / "config.yml"
+    source_credentials = tmp_path / "legacy" / "11111111-2222-4333-8444-555555555555.json"
+    source_cloudflared.parent.mkdir(parents=True)
+    source_credentials.write_text('{"AccountTag":"account-123","TunnelID":"11111111-2222-4333-8444-555555555555"}\n', encoding="utf-8")
+    source_cloudflared.write_text(
+        "\n".join(
+            [
+                "tunnel: 11111111-2222-4333-8444-555555555555",
+                f"credentials-file: {source_credentials}",
+                "ingress:",
+                "  - service: http_status:404",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    config_path.parent.mkdir(parents=True)
+    config_path.write_text(
+        "\n".join(
+            [
+                "tunnel_name: 11111111-2222-4333-8444-555555555555",
+                f"sites_root: {tmp_path / 'sites'}",
+                "docker_network: web",
+                "traefik_url: http://localhost:80",
+                f"cloudflared_config: {source_cloudflared}",
+                "cloudflare_api_token: token",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    shared_config = tmp_path / "shared" / "config.yml"
+    monkeypatch.setattr(bootstrap.os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(bootstrap, "SHARED_CONFIG_PATH", shared_config)
+    seen_commands: list[tuple[str, ...]] = []
+    monkeypatch.setattr(
+        bootstrap,
+        "_run_runtime_command",
+        lambda command, dry_run=False: seen_commands.append(tuple(command)),
+    )
+
+    provisioned = bootstrap.provision_bootstrap_wiring(config_path)
+
+    assert provisioned.ok is True
+    assert provisioned.runtime_mode == "docker"
+    assert provisioned.compose_path == str(shared_config.parent / "compose.yml")
+    assert provisioned.compose_written is True
+    assert provisioned.systemd_mode == "none"
+    compose_text = (shared_config.parent / "compose.yml").read_text(encoding="utf-8")
+    assert "network_mode: host" in compose_text
+    assert f"./config.yml:{shared_config}:ro" in compose_text
+    assert ("docker", "compose", "-f", str(shared_config.parent / "compose.yml"), "up", "-d") in seen_commands
 
 
 def test_provision_bootstrap_wiring_accepts_equivalent_existing_shared_config(monkeypatch, tmp_path: Path) -> None:
@@ -792,7 +851,7 @@ def test_provision_bootstrap_wiring_accepts_equivalent_existing_shared_config(mo
     monkeypatch.setattr(bootstrap, "_ensure_shared_cloudflared_permissions", lambda config_path, credentials_path, dry_run=False: None)
     monkeypatch.setattr(bootstrap, "_run_runtime_command", lambda command, dry_run=False: None)
 
-    provisioned = bootstrap.provision_bootstrap_wiring(config_path)
+    provisioned = bootstrap.provision_bootstrap_wiring(config_path, runtime="systemd")
 
     assert provisioned.ok is True
     assert provisioned.cloudflared_config_written is False
@@ -843,3 +902,97 @@ def test_ensure_shared_cloudflared_permissions_makes_config_group_writable(monke
     assert stat.S_IMODE(shared_dir.stat().st_mode) == 0o2770
     assert stat.S_IMODE(config_path.stat().st_mode) == 0o660
     assert stat.S_IMODE(credentials_path.stat().st_mode) == 0o640
+
+
+def test_render_traefik_compose_binds_ports_to_loopback_only() -> None:
+    rendered = bootstrap._render_traefik_compose("web")
+
+    assert '"127.0.0.1:80:80"' in rendered
+    assert '"127.0.0.1:8081:8080"' in rendered
+    assert '--entrypoints.traefik.address=:8080' in rendered
+    assert '- "80:80"' not in rendered
+    assert '- "8081:8080"' not in rendered
+
+
+def test_ensure_runtime_directories_includes_apps_and_volumes_roots(monkeypatch, tmp_path: Path) -> None:
+    config = HomesrvctlConfig(
+        sites_root=tmp_path / "sites",
+        apps_root=tmp_path / "apps",
+        volumes_root=tmp_path / "volumes",
+        cloudflared_config=tmp_path / "cloudflared" / "config.yml",
+    )
+    monkeypatch.setattr(bootstrap, "HOMESRVCTL_ROOT", tmp_path / "root")
+    monkeypatch.setattr(bootstrap, "TRAEFIK_DIR", tmp_path / "traefik")
+
+    actions = bootstrap._ensure_runtime_directories(config, dry_run=True)
+    paths = {action["path"] for action in actions}
+
+    assert str(config.sites_root) in paths
+    assert str(config.apps_root) in paths
+    assert str(config.volumes_root) in paths
+
+
+def test_assess_bootstrap_accepts_docker_cloudflared_without_host_binary(monkeypatch, tmp_path: Path) -> None:
+    config_path = tmp_path / "home" / ".config" / "homesrvctl" / "config.yml"
+    monkeypatch.setattr(
+        bootstrap,
+        "_os_assessment",
+        lambda: {"id": "ubuntu", "version_id": "24.04", "pretty_name": "Ubuntu 24.04", "supported": True, "detail": "Debian-family host detected"},
+    )
+    monkeypatch.setattr(bootstrap, "_systemd_assessment", lambda: {"present": True, "detail": "systemd detected"})
+    monkeypatch.setattr(
+        bootstrap,
+        "_config_assessment",
+        lambda path: (
+            {
+                "path": str(path),
+                "exists": True,
+                "valid": True,
+                "detail": "config file loaded successfully",
+                "docker_network": "web",
+                "cloudflared_config": "/srv/homesrvctl/cloudflared/config.yml",
+                "token_present": True,
+                "token_source": "file",
+            },
+            HomesrvctlConfig(cloudflare_api_token="token"),
+        ),
+    )
+    monkeypatch.setattr(
+        bootstrap,
+        "_packages_assessment",
+        lambda quiet=False: {
+            "docker": True,
+            "docker_detail": "found in PATH",
+            "docker_compose": True,
+            "docker_compose_detail": "Docker Compose version v5",
+            "cloudflared": False,
+            "cloudflared_detail": "missing from PATH",
+        },
+    )
+    monkeypatch.setattr(
+        bootstrap,
+        "_services_assessment",
+        lambda packages_info, quiet=False: {
+            "traefik_running": True,
+            "traefik_detail": "traefik",
+            "cloudflared_active": True,
+            "cloudflared_mode": "docker",
+            "cloudflared_detail": "docker compose service cloudflared (cloudflared-production) is running",
+        },
+    )
+    monkeypatch.setattr(
+        bootstrap,
+        "_network_assessment",
+        lambda docker_network, packages_info, quiet=False: {"name": docker_network, "exists": True, "detail": '"web"'},
+    )
+    monkeypatch.setattr(
+        bootstrap,
+        "_cloudflare_assessment",
+        lambda api_token, token_source: {"token_present": True, "token_source": token_source, "api_reachable": True, "detail": "Cloudflare token verified (active)"},
+    )
+
+    assessment = bootstrap.assess_bootstrap(config_path)
+
+    assert assessment.bootstrap_state == "ready"
+    assert assessment.bootstrap_ready is True
+    assert assessment.issues == []

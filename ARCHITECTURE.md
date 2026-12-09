@@ -197,12 +197,12 @@ Future note:
 Responsibilities:
 - parse and validate `cloudflared` ingress config
 - reconcile ingress entries for domain lifecycle commands
-- detect `cloudflared` runtime mode
-- inspect whether the configured `cloudflared` path is aligned with the active runtime
+- detect `cloudflared` runtime mode, preferring Docker/Docker Compose containers (including Compose file, service, and bind-mounted config alignment) and falling back to systemd or unmanaged processes
+- inspect whether the configured `cloudflared` path is aligned with the active runtime (Docker Compose mount or systemd unit)
 - inspect whether the current user can read the configured tunnel credentials JSON
-- generate systemd-oriented setup guidance for the supported shared-group `root:homesrvctl` layout when the runtime, config path, service-control policy, or credentials access diverge
+- generate Docker Compose or systemd setup guidance when runtime, config path, service-control policy, or credentials access diverge
 - support a one-time privileged bootstrap boundary where normal stack/domain/TUI operations later run as a trusted non-root operator in the `homesrvctl` and `docker` groups
-- select restart/log commands appropriate for the detected runtime
+- select restart/log commands appropriate for the detected runtime (including `docker compose -f <file> restart <service>` for Compose-managed containers)
 
 Keep a clear separation between:
 - config-file semantics

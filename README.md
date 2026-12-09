@@ -12,7 +12,7 @@ MIT licensed.
 
 It helps with the repeatable operator work around self-hosted sites:
 
-- bootstrap a first Debian-family Raspberry Pi host
+- bootstrap a Debian/Ubuntu Linux server (VPS or home server)
 - create or inspect the shared Cloudflare Tunnel setup
 - add and repair apex plus wildcard domain routes
 - reconcile local `cloudflared` ingress entries
@@ -113,15 +113,17 @@ homesrvctl config init
 homesrvctl config show
 ```
 
-Bootstrap a first supported Debian-family host:
+Bootstrap a Debian/Ubuntu Linux server:
 
 ```bash
 homesrvctl bootstrap assess
 sudo homesrvctl bootstrap runtime
 homesrvctl bootstrap tunnel --account-id <cloudflare-account-id>
-sudo homesrvctl bootstrap wiring
+homesrvctl bootstrap wiring
 homesrvctl bootstrap validate
 ```
+
+`bootstrap wiring` defaults to `--runtime docker` (managing `cloudflared` via Docker Compose at `/srv/homesrvctl/cloudflared/compose.yml`). Pass `sudo homesrvctl bootstrap wiring --runtime systemd` if you prefer a systemd unit.
 
 Scaffold and run a static site:
 
@@ -196,7 +198,7 @@ The first-class shared `cloudflared` setup model uses:
 
 The tunnel credentials JSON is secret material. Use the dedicated `homesrvctl` group for trusted operator access rather than making credentials world-readable.
 
-The intended permission model is one-time privileged bootstrap followed by non-root operation. `bootstrap runtime` creates the shared group and group-writable stack/config directories, and `bootstrap wiring` installs systemd wiring plus a narrow sudoers rule that lets `homesrvctl` group members restart or reload only the `cloudflared` service. Log out and back in after group membership changes so the current shell picks up `homesrvctl` and `docker` access.
+The intended permission model is one-time privileged bootstrap followed by non-root operation. `bootstrap runtime` creates the shared group and group-writable stack/config directories (and binds the bootstrap Traefik web and dashboard ports to `127.0.0.1` only so neither port is exposed directly on a public VPS interface). `bootstrap wiring` converges the shared `cloudflared` Docker Compose stack by default (or installs systemd wiring plus a narrow sudoers rule with `--runtime systemd`). Log out and back in after group membership changes so the current shell picks up `homesrvctl` and `docker` access.
 
 For the shipped bootstrap Traefik runtime, `traefik_url` should target the public web entrypoint on host port 80. Host port 8081 is reserved for the Traefik dashboard/API and should not be used as the Cloudflare Tunnel ingress target.
 
@@ -278,7 +280,7 @@ sites:
       - /opt/src/app
 ```
 
-Only `display_name`, `owner`, `repo`, `tags`, `notes`, `source_project_paths`, `health_url`, and `expected_statuses` are accepted as annotations. Unsupported fields are ignored and reported as catalog issues.
+Only `display_name`, `owner`, `repo`, `tags`, `notes`, `source_project_paths`, `health_url`, `expected_statuses`, `deployment_kind`, `app`, `component`, `stack_dir`, `hostnames`, and `volume_paths` are accepted as annotations. Unsupported fields are ignored and reported as catalog issues.
 
 `observe run` snapshots read-only local runtime state into SQLite: Docker Compose stack status, local `cloudflared` runtime/config status, and configured Traefik URL reachability. Add `--cloudflare` to include read-only Cloudflare provider observation for token, zone, DNS, and tunnel readiness. Add `--ses` to include read-only AWS SES outbound mail readiness for account sending status, domain identity, DKIM, custom MAIL FROM, and related DNS requirements. `observe status` reads the latest cached observer results without running live checks.
 
@@ -401,7 +403,7 @@ All JSON commands include a top-level `schema_version`.
 - `homesrvctl bootstrap assess [--path PATH] [--json]`
 - `homesrvctl bootstrap runtime [--path PATH] [--operator-user USER] [--force] [--dry-run] [--json]`
 - `homesrvctl bootstrap tunnel [--path PATH] [--account-id ACCOUNT_ID] [--name NAME] [--force] [--json]`
-- `homesrvctl bootstrap wiring [--path PATH] [--force] [--dry-run] [--json]`
+- `homesrvctl bootstrap wiring [--path PATH] [--runtime docker|systemd] [--force] [--dry-run] [--json]`
 - `homesrvctl bootstrap validate [--path PATH] [--json]`
 - `homesrvctl tunnel status [--json]`
 - `homesrvctl domain add <domain> [--dry-run] [--json] [--restart-cloudflared]`

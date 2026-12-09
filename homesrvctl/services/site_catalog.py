@@ -7,16 +7,14 @@ import re
 import typer
 import yaml
 
+from homesrvctl.config import (
+    COMPOSE_FILE_CANDIDATES as COMPOSE_FILE_CANDIDATES,
+    find_compose_files,
+)
 from homesrvctl.models import HomesrvctlConfig
 from homesrvctl.utils import validate_hostname
 
 
-COMPOSE_FILE_CANDIDATES = (
-    "docker-compose.yml",
-    "docker-compose.yaml",
-    "compose.yml",
-    "compose.yaml",
-)
 DEFAULT_EXPECTED_STATUSES = [200, 301, 302, 403]
 SUPPORTED_PLAN_OPERATIONS = {"restart", "compose-up", "compose-pull"}
 SAFE_ANNOTATION_FIELDS = {
@@ -220,11 +218,17 @@ def get_site_info(
         target_annotations_path
     )
     annotation = annotations.get(identifier, {})
-    stack_dir = (
-        Path(str(annotation["stack_dir"]))
-        if annotation.get("stack_dir")
-        else config.hostname_dir(identifier)
-    )
+    if annotation.get("stack_dir"):
+        stack_dir = Path(str(annotation["stack_dir"]))
+    else:
+        site_dir = config.hostname_dir(identifier)
+        app_dir = config.app_dir(identifier)
+        if site_dir.exists() and site_dir.is_dir():
+            stack_dir = site_dir
+        elif app_dir.exists() and app_dir.is_dir():
+            stack_dir = app_dir
+        else:
+            stack_dir = site_dir
     deployment_kind = str(
         annotation.get("deployment_kind") or infer_deployment_kind(config, stack_dir)
     )
@@ -442,11 +446,7 @@ def discover_site(
     database_hints = build_database_hints(services, stack_dir)
 
     hostnames = normalize_string_list(annotation.get("hostnames"))
-    domain = (
-        hostnames[0]
-        if hostnames
-        else (valid_hostname if looks_like_hostname(valid_hostname) else valid_hostname)
-    )
+    domain = hostnames[0] if hostnames else valid_hostname
     health_url = str(
         annotation.get("health_url")
         or (f"https://{domain}/" if looks_like_hostname(domain) else "")
@@ -533,11 +533,7 @@ def paths_under_root(services: list[dict[str, object]], root: Path) -> set[str]:
 
 
 def find_compose_file(stack_dir: Path) -> tuple[Path | None, list[str]]:
-    existing = [
-        stack_dir / name
-        for name in COMPOSE_FILE_CANDIDATES
-        if (stack_dir / name).exists()
-    ]
+    existing = find_compose_files(stack_dir)
     if not existing:
         return None, [f"missing compose file under {stack_dir}"]
     issues = []

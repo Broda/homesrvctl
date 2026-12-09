@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import getpass
 import grp
+import json
 import os
 from pathlib import Path
 import pwd
@@ -19,9 +20,21 @@ from homesrvctl.shell import run_command
 SHARED_GROUP_NAME = "homesrvctl"
 SHARED_CONFIG_DIR = Path("/srv/homesrvctl/cloudflared")
 SHARED_CONFIG_PATH = SHARED_CONFIG_DIR / "config.yml"
+SHARED_COMPOSE_PATH = SHARED_CONFIG_DIR / "compose.yml"
+CLOUDFLARED_DOCKER_IMAGE = "cloudflare/cloudflared:2026.10.4"
 SYSTEMD_OVERRIDE_PATH = "/etc/systemd/system/cloudflared.service.d/override.conf"
 SYSTEMD_UNIT_PATH = "/etc/systemd/system/cloudflared.service"
 SUDOERS_PATH = "/etc/sudoers.d/homesrvctl-cloudflared"
+
+
+@dataclass(slots=True)
+class CloudflaredDockerContainer:
+    name: str
+    config_path: str | None
+    compose_file: str | None
+    compose_service: str | None
+    working_dir: str | None
+    uses_token_file: bool = False
 
 
 @dataclass(slots=True)
@@ -32,6 +45,10 @@ class CloudflaredRuntime:
     restart_command: list[str] | None = None
     reload_command: list[str] | None = None
     logs_command: list[str] | None = None
+    container_name: str | None = None
+    compose_file: str | None = None
+    compose_service: str | None = None
+    config_path: str | None = None
 
 
 @dataclass(slots=True)
@@ -87,7 +104,44 @@ class CloudflaredServiceError(RuntimeError):
     pass
 
 
-def detect_cloudflared_runtime(*, quiet: bool = False) -> CloudflaredRuntime:
+def detect_cloudflared_runtime(*, config_path: Path | None = None, quiet: bool = False) -> CloudflaredRuntime:
+    docker_ps = run_command(
+        ["docker", "ps", "--filter", "name=cloudflared", "--filter", "status=running", "--format", "{{.Names}}"],
+        quiet=quiet,
+    )
+    container_names = [line.strip() for line in docker_ps.stdout.splitlines() if line.strip()] if docker_ps.ok else []
+    if container_names:
+        selected_name, docker_info = _select_docker_cloudflared_container(
+            container_names,
+            config_path=config_path,
+            quiet=quiet,
+        )
+        if docker_info and docker_info.compose_file and docker_info.compose_service:
+            detail = f"docker compose service {docker_info.compose_service} ({selected_name}) is running"
+            restart_command = [
+                "docker",
+                "compose",
+                "-f",
+                docker_info.compose_file,
+                "restart",
+                docker_info.compose_service,
+            ]
+        else:
+            detail = f"running container(s): {', '.join(container_names)}"
+            restart_command = ["docker", "restart", selected_name]
+        return CloudflaredRuntime(
+            mode="docker",
+            active=True,
+            detail=detail,
+            restart_command=restart_command,
+            reload_command=None,
+            logs_command=["docker", "logs", "--tail", "100", selected_name],
+            container_name=selected_name,
+            compose_file=docker_info.compose_file if docker_info else None,
+            compose_service=docker_info.compose_service if docker_info else None,
+            config_path=docker_info.config_path if docker_info else None,
+        )
+
     systemctl = run_command(["systemctl", "is-active", "cloudflared"], quiet=quiet)
     if systemctl.ok and systemctl.stdout == "active":
         can_reload = run_command(
@@ -104,23 +158,6 @@ def detect_cloudflared_runtime(*, quiet: bool = False) -> CloudflaredRuntime:
             logs_command=["journalctl", "-u", "cloudflared", "-n", "100", "--no-pager"],
         )
 
-    docker_ps = run_command(
-        ["docker", "ps", "--filter", "name=cloudflared", "--filter", "status=running", "--format", "{{.Names}}"],
-        quiet=quiet,
-    )
-    container_names = [line.strip() for line in docker_ps.stdout.splitlines() if line.strip()]
-    if container_names:
-        container_name = container_names[0]
-        detail = f"running container(s): {', '.join(container_names)}"
-        return CloudflaredRuntime(
-            mode="docker",
-            active=True,
-            detail=detail,
-            restart_command=["docker", "restart", container_name],
-            reload_command=None,
-            logs_command=["docker", "logs", "--tail", "100", container_name],
-        )
-
     pgrep = run_command(["pgrep", "-fa", "cloudflared"], quiet=quiet)
     if pgrep.ok and pgrep.stdout.strip():
         return CloudflaredRuntime(
@@ -132,19 +169,104 @@ def detect_cloudflared_runtime(*, quiet: bool = False) -> CloudflaredRuntime:
             logs_command=None,
         )
 
-    detail = systemctl.stderr or systemctl.stdout or "cloudflared not detected via systemd, docker, or process scan"
+    detail = systemctl.stderr or systemctl.stdout or "cloudflared not detected via docker, systemd, or process scan"
     return CloudflaredRuntime(mode="absent", active=False, detail=detail, restart_command=None, reload_command=None, logs_command=None)
 
 
+def inspect_cloudflared_docker_container(container_name: str, *, quiet: bool = False) -> CloudflaredDockerContainer | None:
+    result = run_command(["docker", "inspect", container_name], quiet=quiet)
+    if not result.ok or not result.stdout.strip():
+        return None
+    try:
+        parsed = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(parsed, list) or not parsed or not isinstance(parsed[0], dict):
+        return None
+    entry = parsed[0]
+    mounts = entry.get("Mounts") if isinstance(entry.get("Mounts"), list) else []
+    config_block = entry.get("Config") if isinstance(entry.get("Config"), dict) else {}
+    labels = config_block.get("Labels") if isinstance(config_block.get("Labels"), dict) else {}
+    cmd_parts: list[str] = []
+    for key in ("Cmd",):
+        raw = config_block.get(key)
+        if isinstance(raw, list):
+            cmd_parts.extend(str(item) for item in raw)
+    if not cmd_parts and isinstance(entry.get("Args"), list):
+        cmd_parts.extend(str(item) for item in entry["Args"])
+
+    container_config_arg = _config_path_from_argv(cmd_parts)
+    uses_token_file = "--token-file" in cmd_parts
+    host_config_path = _resolve_docker_host_config_path(container_config_arg, mounts)
+
+    raw_compose_files = str(labels.get("com.docker.compose.project.config_files") or "").strip()
+    compose_file = raw_compose_files.split(",", 1)[0].strip() if raw_compose_files else None
+    compose_service = str(labels.get("com.docker.compose.service") or "").strip() or None
+    working_dir = str(labels.get("com.docker.compose.project.working_dir") or "").strip() or None
+
+    return CloudflaredDockerContainer(
+        name=container_name,
+        config_path=host_config_path,
+        compose_file=compose_file,
+        compose_service=compose_service,
+        working_dir=working_dir,
+        uses_token_file=uses_token_file,
+    )
+
+
+def _select_docker_cloudflared_container(
+    container_names: list[str],
+    *,
+    config_path: Path | None,
+    quiet: bool,
+) -> tuple[str, CloudflaredDockerContainer | None]:
+    inspected: list[tuple[str, CloudflaredDockerContainer | None]] = []
+    for name in container_names:
+        info = inspect_cloudflared_docker_container(name, quiet=quiet)
+        inspected.append((name, info))
+        if config_path is not None and info is not None and info.config_path:
+            if _same_path(config_path, Path(info.config_path)):
+                return name, info
+    for name, info in inspected:
+        if info is not None and info.compose_file:
+            return name, info
+    return inspected[0]
+
+
 def inspect_cloudflared_setup(config_path: Path, *, runtime: CloudflaredRuntime | None = None, quiet: bool = False) -> CloudflaredSetupReport:
-    resolved_runtime = runtime or detect_cloudflared_runtime(quiet=quiet)
-    unit = inspect_cloudflared_systemd_unit(quiet=quiet)
+    resolved_runtime = runtime or detect_cloudflared_runtime(config_path=config_path, quiet=quiet)
+    is_docker_runtime = resolved_runtime.mode == "docker"
+    unit = (
+        CloudflaredSystemdUnit(present=False, exec_start=None, config_path=None, user=None, group=None)
+        if is_docker_runtime
+        else inspect_cloudflared_systemd_unit(quiet=quiet)
+    )
+    docker_info: CloudflaredDockerContainer | None = None
+    if is_docker_runtime:
+        docker_config_path = getattr(resolved_runtime, "config_path", None)
+        docker_compose_file = getattr(resolved_runtime, "compose_file", None)
+        docker_compose_service = getattr(resolved_runtime, "compose_service", None)
+        docker_container_name = getattr(resolved_runtime, "container_name", None)
+        if docker_config_path is None and docker_container_name:
+            docker_info = inspect_cloudflared_docker_container(docker_container_name, quiet=quiet)
+        elif docker_container_name or docker_config_path or docker_compose_file:
+            docker_info = CloudflaredDockerContainer(
+                name=docker_container_name or "cloudflared",
+                config_path=docker_config_path,
+                compose_file=docker_compose_file,
+                compose_service=docker_compose_service,
+                working_dir=str(Path(docker_compose_file).parent) if docker_compose_file else None,
+            )
+
     configured_exists = _path_exists(config_path)
     configured_writable = _path_is_writable(config_path)
-    runtime_path = unit.config_path if unit.present else None
+    if is_docker_runtime:
+        runtime_path = docker_info.config_path if docker_info else None
+    else:
+        runtime_path = unit.config_path if unit.present else None
     runtime_exists = _path_exists(Path(runtime_path)) if runtime_path else None
     runtime_readable = _path_is_readable(Path(runtime_path)) if runtime_path else None
-    paths_aligned = str(config_path) == runtime_path if runtime_path else None
+    paths_aligned = _same_path(config_path, Path(runtime_path)) if runtime_path else None
 
     issues: list[str] = []
     notes: list[str] = []
@@ -164,23 +286,44 @@ def inspect_cloudflared_setup(config_path: Path, *, runtime: CloudflaredRuntime 
     current_user_groups = _current_user_groups()
     current_user_in_shared_group = SHARED_GROUP_NAME in current_user_groups
     current_user_in_docker_group = "docker" in current_user_groups
-    service_control_command = _service_control_command(["systemctl", "restart", "cloudflared"])
-    service_control_available = _service_control_available()
+    if is_docker_runtime:
+        service_control_command = resolved_runtime.restart_command
+        service_control_available = os.geteuid() == 0 or current_user_in_docker_group
+    else:
+        service_control_command = _service_control_command(["systemctl", "restart", "cloudflared"])
+        service_control_available = _service_control_available()
 
     if not configured_exists:
         issues.append(f"configured cloudflared config is missing: {config_path}")
     if not configured_writable:
         issues.append(f"configured cloudflared config is not writable by the current user: {config_path}")
-    if os.geteuid() != 0 and not current_user_in_shared_group:
+    if os.geteuid() != 0 and not current_user_in_shared_group and (not is_docker_runtime or not configured_writable):
         issues.append(f"current user is not in the {SHARED_GROUP_NAME} group")
-    if unit.present and runtime_path and not paths_aligned:
-        issues.append(
-            f"systemd cloudflared service uses {runtime_path}, but homesrvctl is configured for {config_path}"
-        )
-    if unit.present and runtime_path and runtime_exists is False:
-        issues.append(f"systemd cloudflared config path is missing: {runtime_path}")
-    if unit.present and runtime_path and runtime_exists and runtime_readable is False:
-        issues.append(f"systemd cloudflared config path is not readable by the current user: {runtime_path}")
+    if is_docker_runtime:
+        if runtime_path and not paths_aligned:
+            issues.append(
+                f"Docker cloudflared container uses {runtime_path}, but homesrvctl is configured for {config_path}"
+            )
+        if runtime_path and runtime_exists is False:
+            issues.append(f"Docker cloudflared config path is missing: {runtime_path}")
+        if runtime_path and runtime_exists and runtime_readable is False:
+            issues.append(f"Docker cloudflared config path is not readable by the current user: {runtime_path}")
+        if os.geteuid() != 0 and not service_control_available:
+            issues.append(
+                "Docker service control is not available to the current user; add the operator user to the docker group"
+            )
+            next_commands.append(f"sudo usermod -aG docker {current_user}")
+        if docker_info and docker_info.compose_file:
+            notes.append(f"Docker Compose file: {docker_info.compose_file}")
+    else:
+        if unit.present and runtime_path and not paths_aligned:
+            issues.append(
+                f"systemd cloudflared service uses {runtime_path}, but homesrvctl is configured for {config_path}"
+            )
+        if unit.present and runtime_path and runtime_exists is False:
+            issues.append(f"systemd cloudflared config path is missing: {runtime_path}")
+        if unit.present and runtime_path and runtime_exists and runtime_readable is False:
+            issues.append(f"systemd cloudflared config path is not readable by the current user: {runtime_path}")
 
     try:
         credentials_path = cloudflared_credentials_path(config_path)
@@ -213,15 +356,15 @@ def inspect_cloudflared_setup(config_path: Path, *, runtime: CloudflaredRuntime 
             issues.append(f"cloudflared credentials file missing: {credentials_path}")
             target_credentials_path = SHARED_CONFIG_DIR / credentials_path.name
 
-    if resolved_runtime.mode in {"docker", "process"}:
+    if resolved_runtime.mode == "process":
         notes.append(
-            f"{resolved_runtime.mode} runtime detected; automatic setup repair is only modeled for systemd in this slice"
+            "process runtime detected; automatic setup repair is only modeled for Docker Compose and systemd runtimes"
         )
     if unit.present and os.geteuid() != 0 and not service_control_available:
         issues.append(
-            "cloudflared service restart/reload is not available to the current user; run `sudo homesrvctl bootstrap wiring`"
+            "cloudflared service restart/reload is not available to the current user; run `sudo homesrvctl bootstrap wiring --runtime systemd`"
         )
-    if os.geteuid() != 0 and not current_user_in_docker_group:
+    if not is_docker_runtime and os.geteuid() != 0 and not current_user_in_docker_group:
         notes.append("current user is not in the docker group; stack lifecycle commands may fail")
     if resolved_runtime.mode == "absent" and not unit.present:
         notes.append("cloudflared runtime not detected; setup guidance is based on the configured path only")
@@ -229,7 +372,7 @@ def inspect_cloudflared_setup(config_path: Path, *, runtime: CloudflaredRuntime 
     ingress_mutation_available = configured_exists and configured_writable and (paths_aligned is not False)
     account_inspection_available = bool(configured_credentials_exists and configured_credentials_readable)
 
-    if unit.present and paths_aligned is False:
+    if (unit.present or is_docker_runtime) and paths_aligned is False:
         setup_state = "misaligned"
     elif issues:
         setup_state = "repair needed"
@@ -238,7 +381,12 @@ def inspect_cloudflared_setup(config_path: Path, *, runtime: CloudflaredRuntime 
     else:
         setup_state = "partial"
 
-    if unit.present and setup_state in {"misaligned", "repair needed", "partial"}:
+    if is_docker_runtime and setup_state in {"misaligned", "repair needed"}:
+        if docker_info and docker_info.compose_file:
+            next_commands.append(f"docker compose -f {shlex.quote(docker_info.compose_file)} up -d --force-recreate")
+        else:
+            next_commands.append("homesrvctl bootstrap wiring --runtime docker")
+    elif unit.present and setup_state in {"misaligned", "repair needed", "partial"}:
         next_commands.extend(
             _systemd_setup_commands(
                 current_user=current_user,
@@ -254,7 +402,12 @@ def inspect_cloudflared_setup(config_path: Path, *, runtime: CloudflaredRuntime 
         )
 
     if setup_state == "ready":
-        detail = f"shared-group cloudflared setup is ready: {config_path}"
+        if is_docker_runtime and docker_info and docker_info.compose_file:
+            detail = f"Docker Compose cloudflared setup is ready: {config_path} ({docker_info.compose_file})"
+        elif is_docker_runtime:
+            detail = f"Docker cloudflared setup is ready: {config_path}"
+        else:
+            detail = f"shared-group cloudflared setup is ready: {config_path}"
     elif setup_state == "partial":
         detail = "ingress mutations are ready, but account inspection is unavailable from the current user"
     else:
@@ -373,11 +526,106 @@ def _config_path_from_exec_start(exec_start: str) -> str | None:
     if marker not in exec_start:
         return None
     argv = exec_start.split(marker, 1)[1].split(" ;", 1)[0].strip()
-    parts = shlex.split(argv)
+    return _config_path_from_argv(shlex.split(argv))
+
+
+def _config_path_from_argv(parts: list[str]) -> str | None:
     for index, part in enumerate(parts):
         if part == "--config" and index + 1 < len(parts):
             return parts[index + 1]
+        if part.startswith("--config="):
+            return part.split("=", 1)[1]
     return None
+
+
+def _resolve_docker_host_config_path(container_config_path: str | None, mounts: list[object]) -> str | None:
+    bind_mounts: list[tuple[Path, Path]] = []
+    for mount in mounts:
+        if not isinstance(mount, dict) or mount.get("Type") != "bind":
+            continue
+        source = mount.get("Source")
+        destination = mount.get("Destination")
+        if source and destination:
+            bind_mounts.append((Path(str(source)), Path(str(destination))))
+
+    if container_config_path:
+        target = Path(container_config_path)
+        for source, destination in bind_mounts:
+            if destination == target:
+                return str(source)
+        for source, destination in bind_mounts:
+            try:
+                rel = target.relative_to(destination)
+            except ValueError:
+                continue
+            return str(source / rel)
+        return container_config_path
+
+    for source, _ in bind_mounts:
+        if source.name in {"config.yml", "config.yaml"}:
+            return str(source)
+    return None
+
+
+def _same_path(left: Path, right: Path) -> bool:
+    try:
+        return left.resolve(strict=False) == right.resolve(strict=False)
+    except OSError:
+        return str(left) == str(right)
+
+
+def render_cloudflared_compose(
+    config_path: Path,
+    credentials_path: Path,
+    *,
+    image: str = CLOUDFLARED_DOCKER_IMAGE,
+    container_name: str = "cloudflared-production",
+    token_file: Path | None = None,
+) -> str:
+    config_dir = config_path.parent
+    try:
+        rel_config = f"./{config_path.relative_to(config_dir)}"
+    except ValueError:
+        rel_config = str(config_path)
+    try:
+        rel_credentials = f"./{credentials_path.relative_to(config_dir)}"
+    except ValueError:
+        rel_credentials = str(credentials_path)
+
+    command_lines = [
+        "      - --no-autoupdate",
+        "      - --config",
+        f"      - {config_path}",
+        "      - tunnel",
+        "      - run",
+    ]
+    volume_lines = [
+        f"      - {rel_config}:{config_path}:ro",
+        f"      - {rel_credentials}:{credentials_path}:ro",
+    ]
+    if token_file is not None:
+        try:
+            rel_token = f"./{token_file.relative_to(config_dir)}"
+        except ValueError:
+            rel_token = str(token_file)
+        command_lines.extend(["      - --token-file", "      - /run/secrets/tunnel-token"])
+        volume_lines.append(f"      - {rel_token}:/run/secrets/tunnel-token:ro")
+
+    return "\n".join(
+        [
+            "services:",
+            "  cloudflared:",
+            f"    image: {image}",
+            f"    container_name: {container_name}",
+            "    restart: unless-stopped",
+            "    network_mode: host",
+            "    command:",
+            *command_lines,
+            "    volumes:",
+            *volume_lines,
+            "",
+        ]
+    )
 
 
 def _path_is_readable(path: Path) -> bool:

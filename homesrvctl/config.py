@@ -12,6 +12,12 @@ from homesrvctl.models import HomesrvctlConfig, RoutingProfile, StackSettings
 
 DEFAULT_CONFIG = HomesrvctlConfig()
 STACK_CONFIG_FILENAME = "homesrvctl.yml"
+COMPOSE_FILE_CANDIDATES: tuple[str, ...] = (
+    "docker-compose.yml",
+    "docker-compose.yaml",
+    "compose.yml",
+    "compose.yaml",
+)
 CONFIG_FIELDS = (
     "tunnel_name",
     "sites_root",
@@ -114,6 +120,19 @@ def load_config(path: Path | None = None) -> HomesrvctlConfig:
 
 def stack_config_path(stack_dir: Path) -> Path:
     return stack_dir / STACK_CONFIG_FILENAME
+
+
+def find_compose_files(stack_dir: Path) -> list[Path]:
+    return [
+        stack_dir / name
+        for name in COMPOSE_FILE_CANDIDATES
+        if (stack_dir / name).exists()
+    ]
+
+
+def find_compose_file(stack_dir: Path) -> Path | None:
+    files = find_compose_files(stack_dir)
+    return files[0] if files else None
 
 
 def load_stack_config_data(stack_dir: Path) -> dict[str, Any]:

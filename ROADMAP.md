@@ -230,7 +230,7 @@ The following areas are shipped and considered the current baseline.
 
 ### Bootstrap
 
-- Explicit fresh-host bootstrap slices for Debian-family Raspberry Pi targets:
+- Explicit fresh-host bootstrap slices for Debian/Ubuntu Linux servers (VPS or home server):
   - `bootstrap assess`
   - `bootstrap tunnel`
   - `bootstrap runtime`
@@ -269,7 +269,7 @@ The following areas are shipped and considered the current baseline.
 
 ### Release Infrastructure
 
-- CI is in place for Python 3.11 and 3.12.
+- CI runs a single streamlined Python 3.14 job (`ruff`, `compileall`, `pytest`), with Node/React container checks path-filtered to template changes.
 - Tagged releases build artifacts and publish through TestPyPI, PyPI, and GitHub Releases.
 - Release packaging tests verify version alignment and shipped template assets.
 

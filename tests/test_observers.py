@@ -108,6 +108,29 @@ def test_stack_runtime_observer_records_no_compose(tmp_path: Path) -> None:
     assert result.observations[0].status == "no_compose"
 
 
+def test_stack_runtime_observer_discovers_compose_yml(tmp_path: Path) -> None:
+    sites_root = tmp_path / "sites"
+    stack_dir = sites_root / "app.example.com"
+    stack_dir.mkdir(parents=True)
+    (stack_dir / "compose.yml").write_text("services: {}\n", encoding="utf-8")
+    config = HomesrvctlConfig(sites_root=sites_root)
+
+    def fake_runner(command, cwd=None, dry_run=False, quiet=False):  # noqa: ANN001, ANN202
+        assert command == ["docker", "compose", "ps", "--format", "json"]
+        assert cwd == stack_dir
+        return CommandResult(command, 0, '[{"Name": "app-web-1", "Service": "web", "State": "running"}]', "")
+
+    result = stacks_runtime.observe_stack_runtime(
+        config,
+        runner=fake_runner,
+        command_exists_func=lambda command: command == "docker",
+    )
+
+    assert result.ok is True
+    assert result.observations[0].status == "running"
+    assert result.observations[0].data["compose_file"] == str(stack_dir / "compose.yml")
+
+
 def test_stack_runtime_observer_records_missing_docker_without_crashing(tmp_path: Path) -> None:
     sites_root = tmp_path / "sites"
     stack_dir = sites_root / "app.example.com"

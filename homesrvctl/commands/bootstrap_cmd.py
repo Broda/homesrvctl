@@ -349,14 +349,19 @@ def bootstrap_wiring(
         "--path",
         help="Read homesrvctl config from a custom path instead of the default user config location.",
     ),
-    force: bool = typer.Option(False, "--force", help="Overwrite existing local config or systemd wiring when needed."),
+    runtime: str = typer.Option(
+        "docker",
+        "--runtime",
+        help="Cloudflared runtime wiring mode: docker (Docker Compose, default) or systemd.",
+    ),
+    force: bool = typer.Option(False, "--force", help="Overwrite existing local config or runtime wiring when needed."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Print the planned wiring changes without applying them."),
     json_output: bool = typer.Option(False, "--json", help="Print the wiring result as JSON."),
 ) -> None:
-    """Converge the shared cloudflared config path and systemd wiring."""
+    """Converge the shared cloudflared config path and Docker Compose (or systemd) wiring."""
     target_path = path or default_config_path()
     try:
-        provisioned = provision_bootstrap_wiring(target_path, dry_run=dry_run, force=force)
+        provisioned = provision_bootstrap_wiring(target_path, dry_run=dry_run, force=force, runtime=runtime)
     except (typer.BadParameter, CloudflaredConfigError) as exc:
         payload = with_json_schema(
             {
@@ -372,11 +377,13 @@ def bootstrap_wiring(
             raise typer.Exit(code=1) from exc
         raise
 
+    runtime_mode = getattr(provisioned, "runtime_mode", "systemd" if provisioned.systemd_mode != "none" else "docker")
     payload = with_json_schema(
         {
             "action": "bootstrap_wiring",
             "ok": provisioned.ok,
             "dry_run": provisioned.dry_run,
+            "runtime_mode": runtime_mode,
             "detail": provisioned.detail,
             "config_path": provisioned.config_path,
             "config_created": provisioned.config_created,
@@ -385,6 +392,10 @@ def bootstrap_wiring(
             "credentials_path": provisioned.credentials_path,
             "cloudflared_config_written": provisioned.cloudflared_config_written,
             "credentials_written": provisioned.credentials_written,
+            "compose": {
+                "path": getattr(provisioned, "compose_path", None),
+                "written": getattr(provisioned, "compose_written", False),
+            },
             "systemd": {
                 "mode": provisioned.systemd_mode,
                 "path": provisioned.systemd_path,
@@ -407,10 +418,14 @@ def bootstrap_wiring(
         info(provisioned.detail)
     else:
         success(provisioned.detail)
+    info(f"runtime mode: {runtime_mode}")
     info(f"config path: {provisioned.config_path}")
     info(f"cloudflared config path: {provisioned.cloudflared_config_path}")
     info(f"credentials path: {provisioned.credentials_path}")
-    info(f"systemd {provisioned.systemd_mode}: {provisioned.systemd_path}")
+    if getattr(provisioned, "compose_path", None):
+        info(f"cloudflared compose: {provisioned.compose_path}")
+    if provisioned.systemd_mode and provisioned.systemd_mode != "none":
+        info(f"systemd {provisioned.systemd_mode}: {provisioned.systemd_path}")
     if getattr(provisioned, "sudoers_path", None):
         info(f"sudoers policy: {provisioned.sudoers_path}")
     if provisioned.next_steps:

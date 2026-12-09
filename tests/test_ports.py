@@ -189,3 +189,31 @@ def test_ports_list_text_reports_one_stack(monkeypatch, tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
     assert "api.example.com" in result.output
     assert "app: 9100" in result.output
+
+
+def test_ports_list_discovers_compose_yml_and_compose_yaml(monkeypatch, tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    sites_root = tmp_path / "sites"
+    _write_config(home, sites_root)
+    monkeypatch.setenv("HOME", str(home))
+
+    first = sites_root / "one.example.com"
+    first.mkdir(parents=True)
+    (first / "compose.yml").write_text(
+        "services:\n  web:\n    image: nginx:alpine\n    labels:\n      - traefik.http.services.one.loadbalancer.server.port=8080\n",
+        encoding="utf-8",
+    )
+    second = sites_root / "two.example.com"
+    second.mkdir(parents=True)
+    (second / "compose.yaml").write_text(
+        "services:\n  api:\n    image: python:3.14-alpine\n    environment:\n      APP_PORT: '9090'\n",
+        encoding="utf-8",
+    )
+
+    result = CliRunner().invoke(app, ["ports", "list", "--json"])
+
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.output)
+    stacks = {stack["hostname"]: stack["services"] for stack in payload["stacks"]}
+    assert stacks["one.example.com"][0]["ports"] == [{"port": 8080, "sources": ["traefik loadbalancer"]}]
+    assert stacks["two.example.com"][0]["ports"] == [{"port": 9090, "sources": ["environment APP_PORT"]}]

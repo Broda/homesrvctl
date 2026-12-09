@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from homesrvctl import cloudflared_service
@@ -7,11 +8,13 @@ from homesrvctl.cloudflared_service import CloudflaredServiceError
 from homesrvctl.shell import CommandResult
 
 
-def test_detect_cloudflared_runtime_prefers_systemd(monkeypatch) -> None:
+def test_detect_cloudflared_runtime_falls_back_to_systemd_when_no_docker_container(monkeypatch) -> None:
     calls: list[tuple[list[str], bool]] = []
 
     def fake_run_command(command: list[str], cwd=None, dry_run: bool = False, quiet: bool = False):  # noqa: ANN001, ANN202
         calls.append((command, quiet))
+        if command[:2] == ["docker", "ps"]:
+            return CommandResult(command, 0, "", "")
         if command[:2] == ["systemctl", "is-active"]:
             return CommandResult(command, 0, "active", "")
         if command[:4] == ["systemctl", "show", "cloudflared", "--property"]:
@@ -27,6 +30,7 @@ def test_detect_cloudflared_runtime_prefers_systemd(monkeypatch) -> None:
     assert runtime.restart_command == ["systemctl", "restart", "cloudflared"]
     assert runtime.reload_command == ["systemctl", "reload", "cloudflared"]
     assert calls == [
+        (["docker", "ps", "--filter", "name=cloudflared", "--filter", "status=running", "--format", "{{.Names}}"], False),
         (["systemctl", "is-active", "cloudflared"], False),
         (["systemctl", "show", "cloudflared", "--property", "CanReload", "--value"], False),
     ]
@@ -37,6 +41,8 @@ def test_detect_cloudflared_runtime_honors_quiet(monkeypatch) -> None:
 
     def fake_run_command(command: list[str], cwd=None, dry_run: bool = False, quiet: bool = False):  # noqa: ANN001, ANN202
         quiet_flags.append(quiet)
+        if command[:2] == ["docker", "ps"]:
+            return CommandResult(command, 0, "", "")
         if command[:2] == ["systemctl", "is-active"]:
             return CommandResult(command, 0, "active", "")
         if command[:4] == ["systemctl", "show", "cloudflared", "--property"]:
@@ -48,15 +54,75 @@ def test_detect_cloudflared_runtime_honors_quiet(monkeypatch) -> None:
     runtime = cloudflared_service.detect_cloudflared_runtime(quiet=True)
 
     assert runtime.mode == "systemd"
-    assert quiet_flags == [True, True]
+    assert quiet_flags == [True, True, True]
 
 
-def test_detect_cloudflared_runtime_uses_docker_when_systemd_inactive(monkeypatch) -> None:
+def test_detect_cloudflared_runtime_prefers_docker_compose_over_systemd(monkeypatch) -> None:
+    inspect_payload = json.dumps(
+        [
+            {
+                "Mounts": [
+                    {
+                        "Type": "bind",
+                        "Source": "/srv/homesrvctl/cloudflared/config.yml",
+                        "Destination": "/srv/homesrvctl/cloudflared/config.yml",
+                    }
+                ],
+                "Config": {
+                    "Cmd": [
+                        "--no-autoupdate",
+                        "--config",
+                        "/srv/homesrvctl/cloudflared/config.yml",
+                        "tunnel",
+                        "run",
+                        "--token-file",
+                        "/run/secrets/tunnel-token",
+                    ],
+                    "Labels": {
+                        "com.docker.compose.project.config_files": "/srv/homesrvctl/cloudflared/compose.yml",
+                        "com.docker.compose.project.working_dir": "/srv/homesrvctl/cloudflared",
+                        "com.docker.compose.service": "cloudflared",
+                    },
+                },
+            }
+        ]
+    )
+
     def fake_run_command(command: list[str], cwd=None, dry_run: bool = False, quiet: bool = False):  # noqa: ANN001, ANN202
-        if command[:2] == ["systemctl", "is-active"]:
-            return CommandResult(command, 3, "inactive", "")
+        if command[:2] == ["docker", "ps"]:
+            return CommandResult(command, 0, "cloudflared-production", "")
+        if command == ["docker", "inspect", "cloudflared-production"]:
+            return CommandResult(command, 0, inspect_payload, "")
+        raise AssertionError(f"unexpected command: {command}")
+
+    monkeypatch.setattr(cloudflared_service, "run_command", fake_run_command)
+
+    runtime = cloudflared_service.detect_cloudflared_runtime()
+
+    assert runtime.mode == "docker"
+    assert runtime.active
+    assert runtime.container_name == "cloudflared-production"
+    assert runtime.compose_file == "/srv/homesrvctl/cloudflared/compose.yml"
+    assert runtime.compose_service == "cloudflared"
+    assert runtime.config_path == "/srv/homesrvctl/cloudflared/config.yml"
+    assert runtime.restart_command == [
+        "docker",
+        "compose",
+        "-f",
+        "/srv/homesrvctl/cloudflared/compose.yml",
+        "restart",
+        "cloudflared",
+    ]
+    assert runtime.logs_command == ["docker", "logs", "--tail", "100", "cloudflared-production"]
+    assert runtime.reload_command is None
+
+
+def test_detect_cloudflared_runtime_handles_plain_docker_container(monkeypatch) -> None:
+    def fake_run_command(command: list[str], cwd=None, dry_run: bool = False, quiet: bool = False):  # noqa: ANN001, ANN202
         if command[:2] == ["docker", "ps"]:
             return CommandResult(command, 0, "cloudflared\ncloudflared-sidecar", "")
+        if command[:2] == ["docker", "inspect"]:
+            return CommandResult(command, 0, "[]", "")
         raise AssertionError(f"unexpected command: {command}")
 
     monkeypatch.setattr(cloudflared_service, "run_command", fake_run_command)
@@ -319,3 +385,95 @@ def test_inspect_cloudflared_setup_handles_unreadable_runtime_path(monkeypatch, 
     assert setup.setup_state == "misaligned"
     assert any(f"systemd cloudflared config path is missing: {runtime_path}" == issue for issue in setup.issues)
     assert any(command == f"sudo chmod 660 {cloudflared_service.SHARED_CONFIG_PATH}" for command in setup.next_commands)
+
+
+def test_inspect_cloudflared_setup_reports_ready_for_aligned_docker_compose(monkeypatch, tmp_path: Path) -> None:
+    config_path = tmp_path / "cloudflared" / "config.yml"
+    credentials_path = tmp_path / "cloudflared" / "tunnel.json"
+    compose_path = tmp_path / "cloudflared" / "compose.yml"
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text("tunnel: test\ncredentials-file: tunnel.json\ningress:\n  - service: http_status:404\n", encoding="utf-8")
+    credentials_path.write_text('{"AccountTag": "account-123"}', encoding="utf-8")
+    compose_path.write_text("services:\n  cloudflared: {}\n", encoding="utf-8")
+
+    monkeypatch.setattr(cloudflared_service.os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(cloudflared_service, "_current_user_groups", lambda: {"homesrvctl", "docker"})
+    monkeypatch.setattr(cloudflared_service, "SUDOERS_PATH", str(tmp_path / "missing-sudoers"))
+
+    runtime = cloudflared_service.CloudflaredRuntime(
+        mode="docker",
+        active=True,
+        detail="docker compose service cloudflared (cloudflared-production) is running",
+        restart_command=["docker", "compose", "-f", str(compose_path), "restart", "cloudflared"],
+        logs_command=["docker", "logs", "--tail", "100", "cloudflared-production"],
+        container_name="cloudflared-production",
+        compose_file=str(compose_path),
+        compose_service="cloudflared",
+        config_path=str(config_path),
+    )
+
+    setup = cloudflared_service.inspect_cloudflared_setup(config_path, runtime=runtime)
+
+    assert setup.ok is True
+    assert setup.setup_state == "ready"
+    assert setup.mode == "docker"
+    assert setup.systemd_managed is False
+    assert setup.paths_aligned is True
+    assert setup.service_control_available is True
+    assert setup.service_control_command == ["docker", "compose", "-f", str(compose_path), "restart", "cloudflared"]
+    assert setup.override_content is None
+    assert setup.next_commands == []
+    assert "Docker Compose cloudflared setup is ready" in setup.detail
+
+
+def test_inspect_cloudflared_setup_reports_misaligned_docker_runtime(monkeypatch, tmp_path: Path) -> None:
+    config_path = tmp_path / "cloudflared" / "config.yml"
+    other_path = tmp_path / "other" / "config.yml"
+    credentials_path = tmp_path / "cloudflared" / "tunnel.json"
+    compose_path = tmp_path / "cloudflared" / "compose.yml"
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    other_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text("tunnel: test\ncredentials-file: tunnel.json\ningress:\n  - service: http_status:404\n", encoding="utf-8")
+    other_path.write_text("tunnel: test\n", encoding="utf-8")
+    credentials_path.write_text('{"AccountTag": "account-123"}', encoding="utf-8")
+
+    monkeypatch.setattr(cloudflared_service.os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(cloudflared_service, "_current_user_groups", lambda: {"homesrvctl", "docker"})
+
+    runtime = cloudflared_service.CloudflaredRuntime(
+        mode="docker",
+        active=True,
+        detail="docker compose service cloudflared (cloudflared-production) is running",
+        restart_command=["docker", "compose", "-f", str(compose_path), "restart", "cloudflared"],
+        container_name="cloudflared-production",
+        compose_file=str(compose_path),
+        compose_service="cloudflared",
+        config_path=str(other_path),
+    )
+
+    setup = cloudflared_service.inspect_cloudflared_setup(config_path, runtime=runtime)
+
+    assert setup.ok is False
+    assert setup.setup_state == "misaligned"
+    assert setup.paths_aligned is False
+    assert any("Docker cloudflared container uses" in issue for issue in setup.issues)
+    assert any("docker compose -f" in cmd for cmd in setup.next_commands)
+
+
+def test_render_cloudflared_compose_includes_mounts_and_optional_token_file(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.yml"
+    credentials_path = tmp_path / "tunnel.json"
+    token_path = tmp_path / "tunnel.token"
+
+    rendered = cloudflared_service.render_cloudflared_compose(
+        config_path,
+        credentials_path,
+        token_file=token_path,
+    )
+
+    assert f"image: {cloudflared_service.CLOUDFLARED_DOCKER_IMAGE}" in rendered
+    assert "network_mode: host" in rendered
+    assert f"./config.yml:{config_path}:ro" in rendered
+    assert f"./tunnel.json:{credentials_path}:ro" in rendered
+    assert "./tunnel.token:/run/secrets/tunnel-token:ro" in rendered
+    assert "--token-file" in rendered

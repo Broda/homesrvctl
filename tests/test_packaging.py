@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-import tomllib
+import shutil
 import subprocess
 import sys
 import tarfile
+import tomllib
 import zipfile
 from pathlib import Path
 
@@ -24,8 +25,14 @@ def test_build_artifacts_include_shipped_template_assets(tmp_path: Path) -> None
     repo_root = Path(__file__).resolve().parents[1]
     outdir = tmp_path / "dist"
 
+    uv_bin = shutil.which("uv")
+    build_command = (
+        [uv_bin, "build", "--wheel", "--sdist", "--out-dir", str(outdir)]
+        if uv_bin
+        else [sys.executable, "-m", "build", "--wheel", "--sdist", "--outdir", str(outdir)]
+    )
     subprocess.run(
-        [sys.executable, "-m", "build", "--wheel", "--sdist", "--outdir", str(outdir)],
+        build_command,
         cwd=repo_root,
         check=True,
         capture_output=True,

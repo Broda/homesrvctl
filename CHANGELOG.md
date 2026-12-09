@@ -9,11 +9,21 @@ The format is loosely based on Keep a Changelog, but kept simple for this projec
 ## Unreleased
 
 ### Changed
+- Updated Python tooling to target Python 3.14 locally (`.python-version`, `pyproject.toml` classifiers), streamlined CI into a single Python 3.14 workflow (`ci.yml`) with `ruff` lint checks and concurrency cancellation, removed the redundant `python-checks.yml` wrapper, and path-filtered Node/React container checks to template changes.
+- Made Docker Compose–managed `cloudflared` a first-class, preferred runtime across `cloudflared status`, `cloudflared setup`, `cloudflared restart`, `validate`, observers, and `bootstrap wiring` (defaulting to `--runtime docker` while preserving `--runtime systemd`).
+- Hardened `bootstrap runtime` Traefik Compose generation so both web (`127.0.0.1:80:80`) and dashboard/API (`127.0.0.1:8081:8080`) ports bind to loopback only, created `apps_root`/`volumes_root` during runtime bootstrap, and updated outdated Raspberry Pi–specific copy to general Debian/Ubuntu Linux servers.
+- Unified Compose filename discovery (`docker-compose.yml`, `docker-compose.yaml`, `compose.yml`, `compose.yaml`) across `up`/`down`/`restart`/`cleanup`, `list`, `refresh`, `doctor`, `ports list`, `observe run`, `app detect`, and `sites`.
+- Removed the unused legacy top-level `templates/` directory.
 - Upgraded the React scaffold to Vite 6.4.4 and React plugin 4.7.0 to resolve Vite/esbuild npm audit findings; container CI now audits build dependencies.
 - Updated Node application and React frontend build images to patched Node.js 22.23.4; existing deployments require separate Dockerfile updates and rebuilds.
 - Refreshed documentation to align the command overview, agent guidance, and file map with the current CLI, uv workflow, and template layout.
 - Developer workflow now uses uv for dependency sync, verification, CI setup, and builds.
 - Began the control-plane service/state architecture while preserving existing CLI behavior.
+
+### Fixed
+- Fixed `homesrvctl sites info`, `sites validate`, and `sites plan` to resolve unannotated deployments under `apps_root` when not present under `sites_root`.
+- Fixed `homesrvctl config show` to include `apps_root` and `volumes_root` in both JSON and text output.
+- Removed the leftover `cloudflared tunnel info` fallback in `homesrvctl validate` and cleaned up stale `bootstrap apply` / `stack creation` copy in bootstrap diagnostics.
 
 ### Added
 - Added `apps_root` and `volumes_root` config fields so the read-only catalog can distinguish simple hostname-bound site stacks from product/app component deployments and persistent shared volume roots.

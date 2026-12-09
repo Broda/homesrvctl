@@ -157,15 +157,13 @@ This document is a quick orientation guide to the repository. It is intentionall
   Hosting wrapper templates for existing static directories and Dockerfile-based source trees.
 - [`homesrvctl/templates/static`](homesrvctl/templates/static)
   Minimal `site init` scaffold assets.
-- [`templates`](templates)
-  Legacy top-level template assets retained in the repository; active packaged templates live under `homesrvctl/templates`.
 
 ## CI And Release Automation
 
 - [`.github/workflows/ci.yml`](.github/workflows/ci.yml)
-  Main CI workflow.
-- [`.github/workflows/python-checks.yml`](.github/workflows/python-checks.yml)
-  Reusable Python verification workflow used by CI and release automation.
+  Main CI workflow (also called by release automation) running `ruff`, `compileall`, and `pytest` on Python 3.14.
+- [`.github/workflows/node-container-checks.yml`](.github/workflows/node-container-checks.yml)
+  Path-filtered pull-request (and manual) Docker build, `npm audit`, and smoke-test workflow for Node and React/Vite scaffolds.
 - [`.github/workflows/release.yml`](.github/workflows/release.yml)
   Tagged release workflow for TestPyPI, PyPI, and GitHub Releases.
 

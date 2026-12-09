@@ -22,7 +22,7 @@ from homesrvctl.cloudflared import (
     test_cloudflared_config,
 )
 from homesrvctl.cloudflared_service import detect_cloudflared_runtime
-from homesrvctl.config import load_config, load_stack_settings, stack_routing_context
+from homesrvctl.config import find_compose_file, load_config, load_stack_settings, stack_routing_context
 from homesrvctl.models import CheckResult, HomesrvctlConfig
 from homesrvctl.shell import command_exists, run_command
 from homesrvctl.utils import bullet_report, validate_hostname, with_json_schema
@@ -53,7 +53,20 @@ def validate_with_format(
 
 def build_validate_report(config: HomesrvctlConfig, quiet: bool = False) -> list[CheckResult]:
     checks: list[CheckResult] = []
-    checks.append(CheckResult("cloudflared binary", command_exists("cloudflared"), _binary_detail("cloudflared")))
+    cloudflared_runtime = detect_cloudflared_runtime(quiet=quiet)
+    has_cloudflared_binary = command_exists("cloudflared")
+    if has_cloudflared_binary:
+        checks.append(CheckResult("cloudflared binary", True, "found in PATH"))
+    elif cloudflared_runtime.mode == "docker" and cloudflared_runtime.active:
+        checks.append(
+            CheckResult(
+                "cloudflared binary",
+                True,
+                "not in host PATH (using Docker cloudflared runtime)",
+            )
+        )
+    else:
+        checks.append(CheckResult("cloudflared binary", False, "missing from PATH"))
     checks.append(CheckResult("docker binary", command_exists("docker"), _binary_detail("docker")))
 
     compose_result = run_command(["docker", "compose", "version"], quiet=quiet)
@@ -85,8 +98,7 @@ def build_validate_report(config: HomesrvctlConfig, quiet: bool = False) -> list
         )
     )
 
-    cloudflared_service = _check_cloudflared_service(quiet=quiet)
-    checks.append(cloudflared_service)
+    checks.append(CheckResult("cloudflared service", cloudflared_runtime.active, cloudflared_runtime.detail))
 
     checks.append(_check_traefik_http(config))
     checks.append(
@@ -108,13 +120,17 @@ def build_hostname_doctor_report(
 ) -> list[CheckResult]:
     valid_hostname = validate_hostname(hostname)
     stack_dir = config.hostname_dir(valid_hostname)
-    compose_file = stack_dir / "docker-compose.yml"
+    compose_file = find_compose_file(stack_dir)
     stack_settings = load_stack_settings(config, valid_hostname)
     routing = stack_routing_context(config, valid_hostname, global_sources)
 
     checks = [
         CheckResult("hostname directory", stack_dir.exists(), str(stack_dir)),
-        CheckResult("docker-compose.yml", compose_file.exists(), str(compose_file)),
+        CheckResult(
+            "docker-compose.yml",
+            compose_file is not None,
+            str(compose_file or (stack_dir / "docker-compose.yml")),
+        ),
         CheckResult("routing profile", True, str(routing["profile"] or "none")),
         CheckResult("default ingress target", True, str(routing["default"]["traefik_url"])),
         CheckResult(
@@ -124,7 +140,7 @@ def build_hostname_doctor_report(
         ),
     ]
 
-    if compose_file.exists():
+    if compose_file is not None:
         ps_result = run_command(["docker", "compose", "ps", "--format", "json"], cwd=stack_dir, quiet=quiet)
         checks.append(
             CheckResult(
@@ -134,7 +150,7 @@ def build_hostname_doctor_report(
             )
         )
     else:
-        checks.append(CheckResult("docker compose ps", False, "skipped because docker-compose.yml is missing"))
+        checks.append(CheckResult("docker compose ps", False, "skipped because no compose file was found"))
 
     checks.append(_check_cloudflared_hostname(config, valid_hostname))
     checks.extend(_check_cloudflared_ingress_warnings(config))
@@ -151,11 +167,6 @@ def _binary_detail(binary: str) -> str:
 def _result_to_check(name: str, result, success_detail: str) -> CheckResult:
     detail = success_detail if result.ok else (result.stderr or result.stdout or "command failed")
     return CheckResult(name, result.ok, detail)
-
-
-def _check_cloudflared_service(quiet: bool = False) -> CheckResult:
-    runtime = detect_cloudflared_runtime(quiet=quiet)
-    return CheckResult("cloudflared service", runtime.active, runtime.detail)
 
 
 def _check_traefik_http(config: HomesrvctlConfig) -> CheckResult:
@@ -325,28 +336,10 @@ def _check_tunnel_reference(config: HomesrvctlConfig) -> CheckResult:
             f"tunnel name {config.tunnel_name} found in {config.cloudflared_config}",
         )
 
-    tunnel_result = run_command(
-        [
-            "cloudflared",
-            "--config",
-            str(config.cloudflared_config),
-            "tunnel",
-            "info",
-            config.tunnel_name,
-        ],
-        quiet=True,
-    )
-    if tunnel_result.ok:
-        return CheckResult(
-            "configured tunnel",
-            True,
-            tunnel_result.stdout or f"tunnel reachable via cloudflared: {config.tunnel_name}",
-        )
-
     return CheckResult(
         "configured tunnel",
         False,
-        tunnel_result.stderr or f"tunnel {config.tunnel_name} not found in cloudflared config",
+        f"tunnel {config.tunnel_name} not found in cloudflared config or Cloudflare API",
     )
 
 

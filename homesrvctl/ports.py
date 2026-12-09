@@ -6,6 +6,8 @@ from typing import Any
 
 import yaml
 
+from homesrvctl.config import find_compose_file
+
 
 PORT_REF_RE = re.compile(r"\$\{([A-Z0-9_]+)(?::-([0-9]+))?\}")
 TRAEFIK_PORT_RE = re.compile(r"loadbalancer\.server\.port=([0-9]+)")
@@ -90,8 +92,8 @@ def _dockerfile_ports(stack_dir: Path, dockerfile_path: str | None) -> list[int]
 
 
 def inspect_stack_ports(stack_dir: Path) -> list[dict[str, object]]:
-    compose_path = stack_dir / "docker-compose.yml"
-    if not compose_path.exists():
+    compose_path = find_compose_file(stack_dir)
+    if compose_path is None:
         return []
 
     compose = _load_compose(compose_path)

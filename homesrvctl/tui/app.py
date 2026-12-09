@@ -7,7 +7,7 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.events import Click
 from textual.widget import Widget
-from textual.widgets import Button, Header, Label, Static
+from textual.widgets import Button, Header, Static
 
 from homesrvctl.tui.data import (
     CONTINUATION_PREFIX,
@@ -38,7 +38,6 @@ from homesrvctl.tui.data import (
 from homesrvctl.cloudflare import summarize_tunnel_api_detail
 from homesrvctl.tui.prompts import (
     AppInitTemplateScreen,
-    BooleanChoiceScreen,
     CloudflaredLogsModeScreen,
     ConfirmActionScreen,
     CreationModeScreen,

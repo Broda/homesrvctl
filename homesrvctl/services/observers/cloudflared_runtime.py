@@ -18,7 +18,11 @@ def observe_cloudflared_runtime(config: HomesrvctlConfig) -> ObserverResult:
     issues: list[str] = []
     config_path = config.cloudflared_config
     runtime = detect_cloudflared_runtime(quiet=True)
-    unit = inspect_cloudflared_systemd_unit(quiet=True)
+    unit = (
+        None
+        if runtime.mode == "docker"
+        else inspect_cloudflared_systemd_unit(quiet=True)
+    )
     config_exists = config_path.exists()
     config_readable = _path_readable(config_path)
     config_writable = os.access(config_path, os.W_OK) if config_exists else os.access(config_path.parent, os.W_OK)
@@ -44,7 +48,11 @@ def observe_cloudflared_runtime(config: HomesrvctlConfig) -> ObserverResult:
     if not runtime.active:
         issues.append(runtime.detail)
 
-    runtime_path = unit.config_path
+    runtime_path = (
+        getattr(runtime, "config_path", None)
+        if runtime.mode == "docker"
+        else (unit.config_path if unit is not None else None)
+    )
     paths_aligned = str(config_path) == runtime_path if runtime_path else None
     if runtime_path and paths_aligned is False:
         issues.append(f"cloudflared runtime uses {runtime_path}, config points at {config_path}")
@@ -55,11 +63,13 @@ def observe_cloudflared_runtime(config: HomesrvctlConfig) -> ObserverResult:
         "runtime_mode": runtime.mode,
         "active": runtime.active,
         "runtime_detail": runtime.detail,
+        "container_name": getattr(runtime, "container_name", None),
+        "compose_file": getattr(runtime, "compose_file", None),
         "config_path": str(config_path),
         "config_exists": config_exists,
         "config_readable": config_readable,
         "config_writable": config_writable,
-        "systemd_unit_present": unit.present,
+        "systemd_unit_present": unit.present if unit is not None else False,
         "runtime_path": runtime_path,
         "paths_aligned": paths_aligned,
         "config_validation": validation_data,

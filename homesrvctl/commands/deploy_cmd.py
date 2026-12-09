@@ -6,7 +6,7 @@ from pathlib import Path
 
 import typer
 
-from homesrvctl.config import load_config, load_config_details
+from homesrvctl.config import find_compose_file, load_config, load_config_details
 from homesrvctl.services.stacks import list_stacks as build_stack_list
 from homesrvctl.shell import CommandResult, require_success, run_command
 from homesrvctl.state.db import default_state_db_path
@@ -18,11 +18,13 @@ def _resolve_stack_dir(hostname: str) -> Path:
     config = load_config()
     valid_hostname = validate_hostname(hostname)
     stack_dir = config.hostname_dir(valid_hostname)
-    compose_file = stack_dir / "docker-compose.yml"
+    compose_file = find_compose_file(stack_dir)
     if not stack_dir.exists():
         raise typer.BadParameter(f"hostname directory does not exist: {stack_dir}")
-    if not compose_file.exists():
-        raise typer.BadParameter(f"missing docker-compose.yml: {compose_file}")
+    if compose_file is None:
+        raise typer.BadParameter(
+            f"missing docker-compose.yml (or compose.yml/compose.yaml/docker-compose.yaml) in {stack_dir}"
+        )
     return stack_dir
 
 
@@ -79,8 +81,8 @@ def cleanup(
         )
         return
 
-    compose_file = stack_dir / "docker-compose.yml"
-    if compose_file.exists():
+    compose_file = find_compose_file(stack_dir)
+    if compose_file is not None:
         down_result = run_command(["docker", "compose", "down"], cwd=stack_dir, dry_run=dry_run, quiet=json_output)
         commands.append(_command_result_to_dict(down_result))
         if not down_result.ok:
@@ -94,7 +96,7 @@ def cleanup(
             )
             return
     elif not json_output:
-        warn(f"No docker-compose.yml found at {compose_file}; only the stack directory will be removed")
+        warn(f"No compose file found in {stack_dir}; only the stack directory will be removed")
 
     remove_command = ["rm", "-rf", str(stack_dir)]
     if not json_output:

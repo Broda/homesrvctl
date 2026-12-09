@@ -4,6 +4,8 @@ import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from homesrvctl.config import find_compose_file
+
 
 @dataclass(frozen=True, slots=True)
 class SourceDetection:
@@ -114,7 +116,7 @@ def plan_wrapper(source_path: Path, requested_family: str | None, service_port: 
 
 def _source_evidence(path: Path) -> list[str]:
     evidence: list[str] = []
-    if (path / "docker-compose.yml").exists() or (path / "compose.yml").exists() or (path / "compose.yaml").exists():
+    if find_compose_file(path) is not None:
         evidence.append("compose-file")
     if (path / "Dockerfile").exists():
         evidence.append("dockerfile")

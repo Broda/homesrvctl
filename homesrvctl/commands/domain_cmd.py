@@ -9,7 +9,7 @@ from homesrvctl.cloudflare import (
     CloudflareApiError,
     account_id_from_zone,
     local_tunnel_cname_target,
-    tunnel_cname_target,
+    tunnel_cname_target as tunnel_cname_target,
     tunnel_cname_target_for_account,
 )
 from homesrvctl.cloudflared import (
@@ -348,7 +348,7 @@ def domain_status(
         for issue in coverage_issues:
             warn(issue)
         if repairable:
-            info(f"Repairable by homesrvctl: yes")
+            info("Repairable by homesrvctl: yes")
             info(f"Suggested command: {suggested_command}")
         else:
             warn("Repairable by homesrvctl: no; manual cleanup is likely required first")

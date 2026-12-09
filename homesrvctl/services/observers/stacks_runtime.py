@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from typing import Callable
 
+from homesrvctl.config import find_compose_file
 from homesrvctl.models import HomesrvctlConfig
 from homesrvctl.services.observers.models import ObservationRecord, ObserverResult
 from homesrvctl.services.refresh import utc_now_iso
@@ -78,21 +79,21 @@ def _observe_stack_dir(
     runner: Callable[..., CommandResult],
 ) -> ObservationRecord:
     hostname = stack_dir.name
-    compose_file = stack_dir / "docker-compose.yml"
+    compose_file = find_compose_file(stack_dir)
     base_data: dict[str, object] = {
         "hostname": hostname,
         "stack_dir": str(stack_dir),
-        "compose_file": str(compose_file),
-        "has_compose": compose_file.exists(),
+        "compose_file": str(compose_file) if compose_file is not None else None,
+        "has_compose": compose_file is not None,
         "docker_available": docker_available,
     }
-    if not compose_file.exists():
+    if compose_file is None:
         return ObservationRecord(
             source=STACK_RUNTIME_OBSERVER,
             target_type="stack",
             target=hostname,
             status="no_compose",
-            detail="stack has no docker-compose.yml",
+            detail="stack has no compose file",
             data={**base_data, "compose_available": False},
         )
     if not docker_available:

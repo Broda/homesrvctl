@@ -5,6 +5,7 @@ import grp
 import json
 import os
 from pathlib import Path
+import platform
 import pwd
 import shutil
 import urllib.error
@@ -35,6 +36,7 @@ from homesrvctl.cloudflared_service import (
     CloudflaredSetupReport,
     inspect_cloudflared_systemd_unit,
     inspect_cloudflared_setup,
+    render_cloudflared_compose,
     render_cloudflared_systemd_override,
     render_cloudflared_systemd_unit,
     render_cloudflared_sudoers,
@@ -133,6 +135,9 @@ class BootstrapWiringProvisioning:
     sudoers_written: bool
     service_enabled: bool
     next_steps: list[str]
+    runtime_mode: str = "docker"
+    compose_path: str | None = None
+    compose_written: bool = False
 
 
 @dataclass(slots=True)
@@ -233,7 +238,7 @@ def provision_bootstrap_tunnel(
     update_config(target_path, tunnel_name=tunnel_id_value)
     next_steps = [
         f"Run `homesrvctl tunnel status --json` to confirm the configured tunnel resolves to {tunnel_id_value}.",
-        "Run `sudo homesrvctl bootstrap wiring` to converge the shared cloudflared config path and service wiring.",
+        "Run `homesrvctl bootstrap wiring` to converge the shared cloudflared config path and Docker Compose wiring (or `sudo homesrvctl bootstrap wiring --runtime systemd` for a systemd unit).",
     ]
     return BootstrapTunnelProvisioning(
         ok=True,
@@ -298,8 +303,8 @@ def provision_bootstrap_runtime(
     traefik_state = _ensure_runtime_traefik(config.docker_network, force=force, dry_run=dry_run)
 
     next_steps = [
-        "Run `sudo homesrvctl bootstrap wiring` after tunnel provisioning to install the shared cloudflared service wiring.",
         "Run `homesrvctl bootstrap tunnel --account-id <cloudflare-account-id>` to provision the shared host tunnel if it is still missing.",
+        "Run `homesrvctl bootstrap wiring` after tunnel provisioning to start the Docker Compose cloudflared service (or `sudo homesrvctl bootstrap wiring --runtime systemd` for systemd).",
         "Run `homesrvctl validate` after bootstrap wiring to confirm Docker, Traefik, and the default ingress target are reachable.",
     ]
     detail = "host runtime baseline converged for the current bootstrap target"
@@ -327,10 +332,15 @@ def provision_bootstrap_wiring(
     *,
     dry_run: bool = False,
     force: bool = False,
+    runtime: str = "docker",
 ) -> BootstrapWiringProvisioning:
+    normalized_runtime = runtime.strip().lower()
+    if normalized_runtime not in {"docker", "systemd"}:
+        raise typer.BadParameter(f"unsupported cloudflared runtime `{runtime}`; expected `docker` or `systemd`")
+
     target_path = config_path or default_config_path()
-    if os.geteuid() != 0 and not dry_run:
-        raise typer.BadParameter("bootstrap wiring requires root privileges; rerun with sudo or use --dry-run")
+    if normalized_runtime == "systemd" and os.geteuid() != 0 and not dry_run:
+        raise typer.BadParameter("bootstrap wiring with --runtime systemd requires root privileges; rerun with sudo or use --dry-run")
 
     config_created = False
     if not target_path.exists():
@@ -370,11 +380,58 @@ def provision_bootstrap_wiring(
         force=force,
         dry_run=dry_run,
     )
-    _ensure_shared_cloudflared_permissions(SHARED_CONFIG_PATH, credentials_target_path, dry_run=dry_run)
+    if os.geteuid() == 0:
+        _ensure_shared_cloudflared_permissions(SHARED_CONFIG_PATH, credentials_target_path, dry_run=dry_run)
+    elif not dry_run:
+        _normalize_bootstrap_tunnel_permissions(SHARED_CONFIG_PATH, credentials_target_path)
 
     config_updated = current_cloudflared_config != SHARED_CONFIG_PATH
     if not dry_run:
         update_config(target_path, cloudflared_config=str(SHARED_CONFIG_PATH))
+
+    if normalized_runtime == "docker":
+        compose_path = SHARED_CONFIG_PATH.parent / "compose.yml"
+        token_candidate = SHARED_CONFIG_PATH.parent / "tunnel.token"
+        token_file = token_candidate if token_candidate.exists() else None
+        compose_content = render_cloudflared_compose(
+            SHARED_CONFIG_PATH,
+            credentials_target_path,
+            token_file=token_file,
+        )
+        compose_written = _write_text_if_changed(compose_path, compose_content, force=force, dry_run=dry_run)
+        _run_runtime_command(["docker", "compose", "-f", str(compose_path), "up", "-d"], dry_run=dry_run)
+        next_steps = [
+            "Run `homesrvctl cloudflared status` to confirm the Docker Compose cloudflared container and config alignment.",
+            "Run `homesrvctl tunnel status` to confirm the tunnel resolves correctly.",
+            "Run `homesrvctl bootstrap validate` to confirm the completed bootstrap baseline is ready.",
+        ]
+        detail = (
+            "dry-run complete for bootstrap Docker Compose cloudflared wiring"
+            if dry_run
+            else "cloudflared config and Docker Compose wiring converged"
+        )
+        return BootstrapWiringProvisioning(
+            ok=True,
+            dry_run=dry_run,
+            detail=detail,
+            config_path=str(target_path),
+            config_created=config_created,
+            config_updated=config_updated,
+            cloudflared_config_path=str(SHARED_CONFIG_PATH),
+            credentials_path=str(credentials_target_path),
+            cloudflared_config_written=cloudflared_config_written,
+            credentials_written=credentials_written,
+            systemd_mode="none",
+            systemd_path="",
+            systemd_written=False,
+            sudoers_path="",
+            sudoers_written=False,
+            service_enabled=True,
+            next_steps=next_steps,
+            runtime_mode="docker",
+            compose_path=str(compose_path),
+            compose_written=compose_written,
+        )
 
     systemd_unit = inspect_cloudflared_systemd_unit(quiet=dry_run)
     if systemd_unit.present:
@@ -424,6 +481,9 @@ def provision_bootstrap_wiring(
         sudoers_written=sudoers_written,
         service_enabled=True,
         next_steps=next_steps,
+        runtime_mode="systemd",
+        compose_path=None,
+        compose_written=False,
     )
 
 
@@ -449,7 +509,9 @@ def assess_bootstrap(config_path: Path | None = None, *, quiet: bool = False) ->
         issues.append("docker binary is missing")
     if not packages_info["docker_compose"]:
         issues.append("docker compose is unavailable")
-    if not packages_info["cloudflared"]:
+    if not packages_info["cloudflared"] and not (
+        services_info.get("cloudflared_mode") == "docker" and bool(services_info.get("cloudflared_active"))
+    ):
         issues.append("cloudflared binary is missing")
     if not bool(services_info["traefik_running"]):
         issues.append("Traefik is not running")
@@ -661,7 +723,7 @@ def validate_bootstrap(config_path: Path | None = None, *, quiet: bool = False) 
     )
 
     if validation_state == "ready":
-        detail = "bootstrap baseline is ready for stack creation and domain onboarding"
+        detail = "bootstrap baseline is ready for stack operations and domain onboarding"
     elif validation_state == "unsupported":
         detail = "host is outside the current bootstrap target"
     else:
@@ -705,7 +767,7 @@ def _os_assessment() -> dict[str, object]:
 
     os_id = parsed.get("ID", "unknown").strip().lower()
     id_like = {item.strip().lower() for item in parsed.get("ID_LIKE", "").split() if item.strip()}
-    supported = os_id in {"debian", "raspbian"} or "debian" in id_like
+    supported = os_id in {"debian", "ubuntu", "raspbian"} or "debian" in id_like
     detail = "Debian-family host detected" if supported else f"unsupported OS family: {os_id or 'unknown'}"
     return {
         "id": os_id or "unknown",
@@ -908,7 +970,7 @@ def _next_steps(
 
     steps: list[str] = []
     if not host_supported:
-        steps.append("Use a Debian-family Raspberry Pi OS host with systemd for the first bootstrap target.")
+        steps.append("Use a Debian-family Linux server (Debian or Ubuntu) with systemd for the bootstrap target.")
     if not packages_info["docker"] or not packages_info["docker_compose"]:
         steps.append("Run `sudo homesrvctl bootstrap runtime` to install Docker Engine plus the Docker Compose plugin.")
     if not packages_info["cloudflared"]:
@@ -929,7 +991,9 @@ def _next_steps(
         steps.append(
             "Use `homesrvctl bootstrap tunnel --account-id <cloudflare-account-id>` to create or reuse the shared host tunnel."
         )
-    steps.append("`homesrvctl bootstrap apply` is not shipped yet; use this assessment to prepare the host manually.")
+    steps.append(
+        "Run the shipped bootstrap slices (`bootstrap runtime`, `bootstrap tunnel`, `bootstrap wiring`, then `bootstrap validate`) to converge the host."
+    )
     return steps
 
 
@@ -1106,7 +1170,8 @@ def _dpkg_architecture(*, dry_run: bool) -> str:
     if result.ok and result.stdout.strip():
         return result.stdout.strip()
     if dry_run:
-        return "arm64"
+        machine = platform.machine().lower()
+        return {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}.get(machine, "amd64")
     raise typer.BadParameter(f"could not determine dpkg architecture: {result.stderr or result.stdout or 'no output'}")
 
 
@@ -1281,6 +1346,8 @@ def _ensure_runtime_directories(config: HomesrvctlConfig, *, dry_run: bool) -> l
     specs = [
         (HOMESRVCTL_ROOT, 0o755),
         (config.sites_root, 0o2775),
+        (config.apps_root, 0o2775),
+        (config.volumes_root, 0o2775),
         (config.cloudflared_config.parent, 0o2770),
         (TRAEFIK_DIR, 0o2775),
     ]
@@ -1342,9 +1409,10 @@ def _render_traefik_compose(docker_network: str) -> str:
             "      - --providers.docker=true",
             "      - --providers.docker.exposedbydefault=false",
             "      - --entrypoints.web.address=:80",
+            "      - --entrypoints.traefik.address=:8080",
             "    ports:",
-            "      - \"80:80\"",
-            "      - \"8081:8080\"",
+            "      - \"127.0.0.1:80:80\"",
+            "      - \"127.0.0.1:8081:8080\"",
             "    volumes:",
             "      - /var/run/docker.sock:/var/run/docker.sock:ro",
             "    networks:",

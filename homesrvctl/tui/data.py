@@ -740,7 +740,7 @@ def render_external_http_detail(payload: dict[str, object]) -> list[str]:
         return [
             "[bold #ffcf5a]External HTTP[/bold #ffcf5a]",
             "",
-            f"status: [red]unavailable[/red]",
+            "status: [red]unavailable[/red]",
             f"detail: {plain_markup(payload.get('error', 'doctor view unavailable'))}",
         ]
     checks = payload.get("checks")

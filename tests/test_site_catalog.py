@@ -311,6 +311,19 @@ def test_site_catalog_discovers_apps_root_and_annotation_backed_hostnames(
     assert annotated["stack_dir"] == str(stack_dir)
     assert str(volume_dir) in annotated["volume_paths"]
 
+    unannotated_app = get_site_info(
+        config, "tasktracker-web", annotations_path=annotations_path
+    )
+    assert unannotated_app["site"] == "tasktracker-web"
+    assert unannotated_app["deployment_kind"] == "app"
+    assert unannotated_app["stack_dir"] == str(stack_dir)
+
+    plan = plan_site_operation(
+        config, "restart", "tasktracker-web", annotations_path=annotations_path
+    )
+    assert plan.site == "tasktracker-web"
+    assert plan.compose_path == str(stack_dir / "docker-compose.yml")
+
 
 def test_site_catalog_validation_flags_missing_compose(tmp_path: Path) -> None:
     home = tmp_path / "home"

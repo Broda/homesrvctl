@@ -1081,6 +1081,8 @@ def test_config_show_json_output(monkeypatch, tmp_path: Path) -> None:
     assert payload["action"] == "config_show"
     assert payload["ok"] is True
     assert payload["global"]["sites_root"] == str(sites_root)
+    assert payload["global"]["apps_root"] == "/srv/homesrvctl/apps"
+    assert payload["global"]["volumes_root"] == "/srv/homesrvctl/volumes"
     assert payload["global_sources"]["docker_network"] == "file"
     assert payload["global"]["cloudflare_api_token_present"] is True
 
@@ -4673,7 +4675,7 @@ def test_domain_status_json_reports_www_override_warning(monkeypatch, tmp_path: 
             return {"id": "zone-123"}
 
         def get_dns_record_status(self, zone_id: str, record_name: str, expected_content: str):  # noqa: ANN202
-            if record_name == f"www.example.com":
+            if record_name == "www.example.com":
                 return type(
                     "Status",
                     (),
@@ -5727,7 +5729,7 @@ def test_bootstrap_assess_fails_for_unsupported_host(monkeypatch) -> None:
                     "detail": "Cloudflare API token is not configured",
                 },
                 "issues": ["host is not in the first supported bootstrap target: Debian-family Linux with systemd"],
-                "next_steps": ["Use a Debian-family Raspberry Pi OS host with systemd for the first bootstrap target."],
+                "next_steps": ["Use a Debian-family Linux server (Debian or Ubuntu) with systemd for the bootstrap target."],
             },
         )(),
     )
@@ -6003,7 +6005,7 @@ def test_bootstrap_wiring_json_output(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr(
         bootstrap_cmd,
         "provision_bootstrap_wiring",
-        lambda path, dry_run=False, force=False: type(
+        lambda path, dry_run=False, force=False, runtime="docker": type(
             "Provisioned",
             (),
             {
@@ -6042,7 +6044,7 @@ def test_bootstrap_wiring_json_failure(monkeypatch, tmp_path: Path) -> None:
 
     config_path = tmp_path / "home" / ".config" / "homesrvctl" / "config.yml"
 
-    def fail(path, dry_run=False, force=False):  # noqa: ANN001,ANN202
+    def fail(path, dry_run=False, force=False, runtime="docker"):  # noqa: ANN001,ANN202
         raise typer.BadParameter("bootstrap wiring could not find cloudflared tunnel credentials")
 
     monkeypatch.setattr(bootstrap_cmd, "provision_bootstrap_wiring", fail)

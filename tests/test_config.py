@@ -235,6 +235,7 @@ def test_config_sources_report_empty_api_token_source(tmp_path: Path) -> None:
 
     config = load_config(config_path)
 
+    assert config.cloudflare_api_token == ""
     assert config_sources(config_path)["cloudflare_api_token"] == "file-empty"
 
 
@@ -259,3 +260,20 @@ def test_config_sources_report_file_and_environment_values(monkeypatch, tmp_path
     assert sources["sites_root"] == "file"
     assert sources["docker_network"] == "default"
     assert sources["cloudflare_api_token"] == "environment"
+
+
+def test_find_compose_file_supports_all_standard_filenames(tmp_path: Path) -> None:
+    from homesrvctl.config import find_compose_file, find_compose_files
+
+    for filename in ("docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"):
+        stack_dir = tmp_path / filename.replace(".", "_")
+        stack_dir.mkdir()
+        compose_path = stack_dir / filename
+        compose_path.write_text("services: {}\n", encoding="utf-8")
+        assert find_compose_file(stack_dir) == compose_path
+        assert find_compose_files(stack_dir) == [compose_path]
+
+    empty_dir = tmp_path / "empty"
+    empty_dir.mkdir()
+    assert find_compose_file(empty_dir) is None
+    assert find_compose_files(empty_dir) == []
