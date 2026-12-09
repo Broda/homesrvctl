@@ -217,3 +217,43 @@ def test_ports_list_discovers_compose_yml_and_compose_yaml(monkeypatch, tmp_path
     stacks = {stack["hostname"]: stack["services"] for stack in payload["stacks"]}
     assert stacks["one.example.com"][0]["ports"] == [{"port": 8080, "sources": ["traefik loadbalancer"]}]
     assert stacks["two.example.com"][0]["ports"] == [{"port": 9090, "sources": ["environment APP_PORT"]}]
+
+
+def test_ports_list_discovers_apps_root_stacks_and_supports_stack_filter(monkeypatch, tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    sites_root = tmp_path / "sites"
+    apps_root = tmp_path / "apps"
+    config_dir = home / ".config" / "homesrvctl"
+    config_dir.mkdir(parents=True, exist_ok=True)
+    (config_dir / "config.yml").write_text(
+        yaml.safe_dump(
+            {
+                "tunnel_name": "homesrvctl-tunnel",
+                "sites_root": str(sites_root),
+                "apps_root": str(apps_root),
+                "docker_network": "web",
+                "traefik_url": "http://localhost:80",
+                "cloudflared_config": "/srv/homesrvctl/cloudflared/config.yml",
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("HOME", str(home))
+
+    app_dir = apps_root / "filedrop"
+    app_dir.mkdir(parents=True)
+    (app_dir / "compose.yml").write_text(
+        "services:\n  app:\n    image: node:22-alpine\n    environment:\n      PORT: '4000'\n",
+        encoding="utf-8",
+    )
+
+    all_result = CliRunner().invoke(app, ["ports", "list", "--json"])
+    assert all_result.exit_code == 0, all_result.output
+    all_payload = json.loads(all_result.output)
+    assert [stack["hostname"] for stack in all_payload["stacks"]] == ["filedrop"]
+
+    single_result = CliRunner().invoke(app, ["ports", "list", "--stack", "filedrop", "--json"])
+    assert single_result.exit_code == 0, single_result.output
+    single_payload = json.loads(single_result.output)
+    assert single_payload["stacks"][0]["services"][0]["ports"] == [{"port": 4000, "sources": ["environment PORT"]}]

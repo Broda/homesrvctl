@@ -277,3 +277,34 @@ def test_find_compose_file_supports_all_standard_filenames(tmp_path: Path) -> No
     empty_dir.mkdir()
     assert find_compose_file(empty_dir) is None
     assert find_compose_files(empty_dir) == []
+
+
+def test_resolve_stack_dir_and_load_stack_settings_fallback_to_apps_root(tmp_path: Path) -> None:
+    from homesrvctl.config import resolve_stack_dir
+
+    config_path = tmp_path / "config.yml"
+    config_path.write_text(
+        yaml.safe_dump(
+            {
+                "sites_root": str(tmp_path / "sites"),
+                "apps_root": str(tmp_path / "apps"),
+                "docker_network": "web",
+                "traefik_url": "http://localhost:80",
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    config = load_config(config_path)
+    app_dir = tmp_path / "apps" / "filedrop"
+    app_dir.mkdir(parents=True)
+    stack_config_path(app_dir).write_text("docker_network: internal\n", encoding="utf-8")
+
+    resolved_dir, kind = resolve_stack_dir(config, "filedrop")
+    assert resolved_dir == app_dir
+    assert kind == "app"
+
+    settings = load_stack_settings(config, "filedrop")
+    assert settings.stack_dir == app_dir
+    assert settings.has_local_config is True
+    assert settings.docker_network == "internal"

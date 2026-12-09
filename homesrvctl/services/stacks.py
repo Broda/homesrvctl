@@ -6,11 +6,17 @@ from pathlib import Path
 
 import typer
 
-from homesrvctl.config import find_compose_file, load_stack_config_data, load_stack_settings, stack_config_path
+from homesrvctl.config import (
+    find_compose_file,
+    load_stack_config_data,
+    load_stack_settings,
+    resolve_stack_dir,
+    stack_config_path,
+)
 from homesrvctl.models import HomesrvctlConfig
 from homesrvctl.state.models import StackSnapshot
 from homesrvctl.state.store import StateStore
-from homesrvctl.utils import validate_hostname
+from homesrvctl.utils import validate_stack_name
 
 
 @dataclass(slots=True)
@@ -84,14 +90,28 @@ def _generated_at() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
+def iter_stack_entries(config: HomesrvctlConfig) -> list[tuple[Path, str]]:
+    entries: list[tuple[Path, str]] = []
+    seen_names: set[str] = set()
+    if config.sites_root.exists():
+        for path in sorted(child for child in config.sites_root.iterdir() if child.is_dir()):
+            entries.append((path, "site"))
+            seen_names.add(path.name)
+    if config.apps_root.exists():
+        for path in sorted(child for child in config.apps_root.iterdir() if child.is_dir()):
+            if path.name in seen_names:
+                continue
+            entries.append((path, "app"))
+            seen_names.add(path.name)
+    return entries
+
+
 def iter_stack_dirs(config: HomesrvctlConfig) -> list[Path]:
-    if not config.sites_root.exists():
-        return []
-    return sorted(path for path in config.sites_root.iterdir() if path.is_dir())
+    return [path for path, _ in iter_stack_entries(config)]
 
 
 def list_stacks_live(config: HomesrvctlConfig) -> StackListResult:
-    if not config.sites_root.exists():
+    if not config.sites_root.exists() and not config.apps_root.exists():
         return StackListResult(
             ok=False,
             source="live",
@@ -219,8 +239,8 @@ def list_stacks(
 
 
 def inspect_stack(config: HomesrvctlConfig, hostname: str) -> tuple[StackSnapshot, list[str]]:
-    valid_hostname = validate_hostname(hostname)
-    stack_dir = config.hostname_dir(valid_hostname)
+    valid_hostname = validate_stack_name(hostname)
+    stack_dir, _ = resolve_stack_dir(config, valid_hostname)
     if not stack_dir.exists() or not stack_dir.is_dir():
         raise typer.BadParameter(f"hostname directory does not exist: {stack_dir}")
 

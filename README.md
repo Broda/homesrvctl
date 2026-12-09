@@ -208,7 +208,7 @@ Routing precedence is:
 
 1. Global defaults from top-level `docker_network` and `traefik_url`.
 2. Named profile values from `profiles`.
-3. Direct stack-local overrides from `/srv/homesrvctl/sites/<hostname>/homesrvctl.yml`.
+3. Direct stack-local overrides from `<sites_root|apps_root>/<stack>/homesrvctl.yml`.
 
 Supported stack-local keys:
 
@@ -219,9 +219,12 @@ scaffold:
 profile: edge
 docker_network: edge
 traefik_url: http://localhost:9000
+exposure: internal # optional: internal | private | local | tailscale | public (or `public: false`)
 ```
 
 New scaffold and wrapper commands write the `scaffold` block so `config show --stack` and the TUI can display whether a stack came from `site init`, an app template, or an app wrapper. Existing stacks without this metadata still work and show the type as unavailable.
+
+Stacks under `sites_root` and `apps_root` are both discovered by `list`, `refresh`, `observe run`, `ports list`, `config show --stack`, `doctor`, `up`/`down`/`restart`/`cleanup`, and the TUI (`sites_root` takes precedence if a name exists in both). Private / internal stacks—such as `*.internal`, `*.ts.net`, non-hostname `apps_root` directories, or stacks marked `exposure: internal` / `public: false` in `homesrvctl.yml`—skip public Cloudflare ingress, DNS, and external HTTPS checks cleanly.
 
 ## Common Workflows
 
@@ -263,7 +266,7 @@ homesrvctl daemon status
 
 The state database is a local SQLite cache and index for current and future dashboard/control-plane workflows. By default it lives at `~/.local/share/homesrvctl/homesrvctl.db`. It records observed local stack metadata and runtime observations and can be rebuilt from the filesystem and live systems; it is not the source of truth and does not store secrets.
 
-`homesrvctl list` still scans the configured sites root live by default. Use `list --cached` for fast cached reads, `list --refresh` to refresh local stack metadata before listing from the cache, and `list --live` to force the filesystem view. The TUI prefers cached stack-list data when available and falls back to the live list when the cache is missing or empty.
+`homesrvctl list` still scans the configured `sites_root` and `apps_root` live by default. Use `list --cached` for fast cached reads, `list --refresh` to refresh local stack metadata before listing from the cache, and `list --live` to force the filesystem view. The TUI prefers cached stack-list data when available and falls back to the live list when the cache is missing or empty.
 
 `homesrvctl sites` is a read-only deployment catalog surface for operations metadata. `sites list` emits compact per-deployment metadata, `sites inventory` emits full discovered Compose/service/source/database hints for all discovered site and app stacks, `sites info <site-or-app>` inspects one deployment, `sites validate <site-or-app>` checks that catalog metadata is structurally usable, and `sites plan <operation> <site-or-app>` emits a policy-aware read-only plan for `restart`, `compose-up`, or `compose-pull`. Planning never runs Docker Compose mutations. `compose-pull` is allowed only for image-only service stacks; local builds, mixed build/image stacks, and services without pullable images are denied conservatively. The catalog reads Compose files under the configured `sites_root` and `apps_root`; `volumes_root` is used to identify shared persistent bind mounts. Optional safe annotations in `~/.config/homesrvctl/sites.yaml` can map hostnames such as `tasks.example.com` to app component stacks under `apps_root`. The catalog does not read `.env` files, include Compose `environment` values, or print secrets.
 
@@ -286,25 +289,6 @@ Only `display_name`, `owner`, `repo`, `tags`, `notes`, `source_project_paths`, `
 
 SES observation uses `AWS_REGION` or `AWS_DEFAULT_REGION` and the normal AWS credential provider chain. If no explicit domains are configured for this first observer slice, it infers candidate mail domains from stack hostnames; set `HOMESRVCTL_SES_DOMAINS=example.com,example.net` to provide exact mail domains.
 
-Render and plan optional OpenTofu mail infrastructure:
-
-```bash
-homesrvctl infra status
-homesrvctl infra render mail example.com --region us-east-1
-homesrvctl infra plan mail example.com --region us-east-1
-homesrvctl infra plan mail example.com --region us-east-1 --out tfplan
-homesrvctl infra apply mail example.com --plan-file tfplan
-homesrvctl infra apply mail example.com --plan-file tfplan --yes
-```
-
-`infra render mail` writes a local workspace for SES outbound mail and Cloudflare DNS convergence under `~/.local/share/homesrvctl/infra/workspaces/mail/<domain>` by default. The workspace includes `main.tf`, `variables.tf`, `outputs.tf`, `terraform.tfvars.json`, and a generated README. It uses normal AWS and Cloudflare provider environment authentication and does not write credentials or SMTP secrets.
-
-`infra plan mail` renders the workspace if needed, runs `tofu init`, then runs `tofu plan -detailed-exitcode`. Without `--out`, the plan is speculative and cannot be applied. With `--out`, homesrvctl saves a plan file that can later be applied explicitly.
-
-`infra apply mail` applies only an existing saved plan file from `--plan-file`. It does not generate a plan, does not apply speculative plan text, and requires either an interactive typed confirmation or `--yes`. Applying a saved plan may mutate AWS SES and Cloudflare DNS resources through OpenTofu. Saved plan files may contain sensitive values; homesrvctl records only sanitized apply metadata in SQLite and does not store plan contents or full apply output.
-
-Install the external `tofu` binary separately before using plan or apply commands. `destroy`, import, state surgery, daemon/background apply, and queued operation execution are not implemented.
-
 Inspect operation history:
 
 ```bash
@@ -312,7 +296,7 @@ homesrvctl operations list
 homesrvctl operations show 12
 ```
 
-Operations are durable SQLite records for important operator workflows such as OpenTofu plan/apply. They are for transparency and future queueing; this slice does not add a background worker, daemon-executed mutations, retries, or queued apply behavior. Operation records store sanitized metadata only, not saved plan contents, full OpenTofu output, provider credentials, or secrets.
+Operations are durable SQLite records for operator workflows. They are for transparency and future queueing; there is no background worker, daemon-executed mutation, retry loop, or queued execution. Operation records store sanitized metadata only, never provider credentials or secrets.
 
 The daemon can run in the foreground for debugging:
 
@@ -340,7 +324,7 @@ sudo homesrvctl daemon uninstall
 
 `daemon install` writes `/etc/systemd/system/homesrvctl-daemon.service` by default and reloads systemd. Use `--now` to enable and start it immediately, or run `sudo systemctl enable --now homesrvctl-daemon.service` later. Add `--observe-runtime` to include the local runtime observers in the installed daemon, `--observe-cloudflare` to include the read-only Cloudflare provider observer, and `--observe-ses` to include the read-only SES provider observer. `daemon uninstall` removes the unit but leaves the SQLite state database, config, stack files, and logs intact.
 
-The daemon and observers are read-only. Stack runtime observation uses Docker Compose status commands only. `cloudflared` observation inspects local runtime/config state. Traefik observation checks the configured local URL with a short HTTP request. Cloudflare provider observation checks token, zone, DNS, and tunnel readiness; it does not create, repair, or delete DNS records. SES observation checks AWS/SES account, identity, DKIM, MAIL FROM, and DNS readiness; it does not create identities, mutate DNS, generate SMTP credentials, request production access, or send email. OpenTofu apply is foreground-only and saved-plan-only; destroy, import, state surgery, backups, Cloudflare Email Routing, inbound SES, API/web, queued/background mutations, daemon apply, and direct provider mutations remain future work.
+The daemon and observers are read-only. Stack runtime observation uses Docker Compose status commands only. `cloudflared` observation inspects local runtime/config state. Traefik observation checks the configured local URL with a short HTTP request. Cloudflare provider observation checks token, zone, DNS, and tunnel readiness; it does not create, repair, or delete DNS records. SES observation checks AWS/SES account, identity, DKIM, MAIL FROM, and DNS readiness; it does not create identities, mutate DNS, generate SMTP credentials, request production access, or send email. Backups, Cloudflare Email Routing, inbound SES, API/web, queued/background mutations, and direct mail-provider mutations remain out of scope.
 
 Manage a domain:
 
@@ -433,10 +417,6 @@ All JSON commands include a top-level `schema_version`.
 - `homesrvctl observe status [--db-path PATH] [--json]`
 - `homesrvctl operations list [--limit N] [--status STATUS] [--type TYPE] [--target TARGET] [--db-path PATH] [--json]`
 - `homesrvctl operations show OPERATION_ID [--db-path PATH] [--json]`
-- `homesrvctl infra status [--domain DOMAIN] [--workspace PATH] [--db-path PATH] [--json]`
-- `homesrvctl infra render mail <domain> [--provider ses] [--region REGION] [--mail-from-subdomain NAME] [--dmarc-policy none|quarantine|reject] [--rua EMAIL_OR_MAILTO] [--cloudflare-zone-id ZONE_ID] [--manage-domain-spf] [--manage-dmarc|--no-manage-dmarc] [--workspace PATH] [--force] [--dry-run] [--json]`
-- `homesrvctl infra plan mail <domain> [--provider ses] [--region REGION] [--mail-from-subdomain NAME] [--dmarc-policy none|quarantine|reject] [--rua EMAIL_OR_MAILTO] [--cloudflare-zone-id ZONE_ID] [--manage-domain-spf] [--manage-dmarc|--no-manage-dmarc] [--workspace PATH] [--out PLAN_FILE] [--db-path PATH] [--refresh-render] [--force-render] [--json]`
-- `homesrvctl infra apply mail <domain> --plan-file PLAN_FILE [--provider ses] [--region REGION] [--mail-from-subdomain NAME] [--dmarc-policy none|quarantine|reject] [--rua EMAIL_OR_MAILTO] [--cloudflare-zone-id ZONE_ID] [--manage-domain-spf] [--manage-dmarc|--no-manage-dmarc] [--workspace PATH] [--db-path PATH] [--record-event|--no-record-event] [--yes] [--json]`
 - `homesrvctl daemon run [--interval-seconds SECONDS] [--once] [--db-path PATH] [--config-path PATH] [--observe-runtime] [--observe-cloudflare] [--observe-ses] [--json] [--quiet]`
 - `homesrvctl daemon install [--interval-seconds SECONDS] [--db-path PATH] [--config-path PATH] [--unit-name NAME] [--force] [--dry-run] [--now] [--observe-runtime] [--observe-cloudflare] [--observe-ses] [--json]`
 - `homesrvctl daemon uninstall [--unit-name NAME] [--force] [--dry-run] [--json]`

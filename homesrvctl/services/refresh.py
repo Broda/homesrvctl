@@ -10,7 +10,7 @@ from homesrvctl.models import HomesrvctlConfig
 from homesrvctl.services.stacks import inspect_stack, iter_stack_dirs
 from homesrvctl.state.models import RefreshResult, StackSnapshot
 from homesrvctl.state.store import StateStore
-from homesrvctl.utils import validate_hostname
+from homesrvctl.utils import validate_stack_name
 
 
 def utc_now_iso() -> str:
@@ -34,12 +34,12 @@ def refresh_local_stack_state(
     snapshots: list[StackSnapshot] = []
     if stack:
         try:
-            snapshot, stack_issues = inspect_stack(active_config, validate_hostname(stack))
+            snapshot, stack_issues = inspect_stack(active_config, validate_stack_name(stack))
             snapshots = [snapshot]
             issues.extend(f"{snapshot.hostname}: {issue}" for issue in stack_issues)
         except typer.BadParameter:
             raise
-    elif not active_config.sites_root.exists():
+    elif not active_config.sites_root.exists() and not active_config.apps_root.exists():
         issues.append(f"sites root does not exist: {active_config.sites_root}")
     else:
         for stack_dir in iter_stack_dirs(active_config):

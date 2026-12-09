@@ -380,3 +380,24 @@ def test_observe_run_default_does_not_run_ses(monkeypatch, tmp_path: Path) -> No
 
     assert result.ok is True
     assert result.results == []
+
+
+def test_ses_observer_ignores_internal_and_app_stacks_when_inferring_domains(tmp_path: Path) -> None:
+    sites_root = tmp_path / "sites"
+    apps_root = tmp_path / "apps"
+    _write_stack(sites_root, "example.com")
+    _write_stack(sites_root, "automatethought-v1.internal")
+    _write_stack(sites_root, "private.org")
+    (sites_root / "private.org" / "homesrvctl.yml").write_text("exposure: tailscale\n", encoding="utf-8")
+    _write_stack(apps_root, "filedrop")
+
+    result = ses_provider.observe_ses_provider(
+        HomesrvctlConfig(sites_root=sites_root, apps_root=apps_root),
+        client_factory=lambda region: FakeSesClient(),
+        env={"AWS_REGION": "us-east-1"},
+    )
+
+    assert result.ok is True
+    assert result.status == "ready"
+    data = result.observations[0].data
+    assert [item["domain"] for item in data["domain_results"]] == ["example.com"]

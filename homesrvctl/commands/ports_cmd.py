@@ -4,9 +4,10 @@ import json
 
 import typer
 
-from homesrvctl.config import load_config
+from homesrvctl.config import load_config, resolve_stack_dir
 from homesrvctl.ports import inspect_stack_ports
-from homesrvctl.utils import info, validate_hostname, warn, with_json_schema
+from homesrvctl.services.stacks import iter_stack_dirs
+from homesrvctl.utils import info, validate_stack_name, warn, with_json_schema
 
 ports_cli = typer.Typer(help="Inspect scaffolded stack ports.")
 
@@ -21,13 +22,13 @@ def list_ports(
 
     targets = []
     if stack:
-        hostname = validate_hostname(stack)
-        stack_dir = config.hostname_dir(hostname)
+        hostname = validate_stack_name(stack)
+        stack_dir, _ = resolve_stack_dir(config, hostname)
         if not stack_dir.exists():
             raise typer.BadParameter(f"hostname directory does not exist: {stack_dir}")
         targets.append((hostname, stack_dir))
     else:
-        if not config.sites_root.exists():
+        if not config.sites_root.exists() and not config.apps_root.exists():
             if json_output:
                 typer.echo(
                     json.dumps(
@@ -45,7 +46,7 @@ def list_ports(
                 raise typer.Exit(code=1)
             warn(f"Sites root does not exist: {config.sites_root}")
             raise typer.Exit(code=1)
-        targets = [(child.name, child) for child in sorted(config.sites_root.iterdir()) if child.is_dir()]
+        targets = [(child.name, child) for child in iter_stack_dirs(config)]
 
     stacks: list[dict[str, object]] = []
     for hostname, stack_dir in targets:

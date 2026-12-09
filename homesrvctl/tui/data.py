@@ -8,7 +8,7 @@ import time
 from rich.markup import escape
 
 from homesrvctl.shell import run_command
-from homesrvctl.utils import validate_bare_domain
+from homesrvctl.utils import is_internal_hostname, validate_bare_domain
 
 TOOL_ITEMS: list[tuple[str, str]] = [
     ("config", "Config"),
@@ -308,6 +308,12 @@ def run_stack_config_view(hostname: str) -> dict[str, object]:
 
 
 def run_stack_domain_status(hostname: str) -> dict[str, object]:
+    if is_internal_hostname(hostname):
+        return {
+            "ok": True,
+            "skipped": True,
+            "detail": "Not applicable for internal or app stacks.",
+        }
     return run_json_subcommand(["domain", "status", hostname])
 
 
@@ -782,6 +788,13 @@ def render_external_http_detail(payload: dict[str, object]) -> list[str]:
 
 
 def render_domain_status_detail(hostname: str, payload: dict[str, object]) -> list[str]:
+    if is_internal_hostname(hostname):
+        return [
+            "[bold #ffcf5a]Domain status[/bold #ffcf5a]",
+            "",
+            "Not applicable for internal or app stacks.",
+            "Public Cloudflare DNS and ingress checks are skipped for private/app deployments.",
+        ]
     try:
         validate_bare_domain(hostname)
     except Exception:

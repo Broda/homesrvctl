@@ -135,6 +135,16 @@ def find_compose_file(stack_dir: Path) -> Path | None:
     return files[0] if files else None
 
 
+def resolve_stack_dir(config: HomesrvctlConfig, target: str) -> tuple[Path, str]:
+    site_dir = config.hostname_dir(target)
+    if site_dir.exists() and site_dir.is_dir():
+        return site_dir, "site"
+    app_dir = config.app_dir(target)
+    if app_dir.exists() and app_dir.is_dir():
+        return app_dir, "app"
+    return site_dir, "site"
+
+
 def load_stack_config_data(stack_dir: Path) -> dict[str, Any]:
     path = stack_config_path(stack_dir)
     if not path.exists():
@@ -143,7 +153,7 @@ def load_stack_config_data(stack_dir: Path) -> dict[str, Any]:
 
 
 def load_stack_settings(config: HomesrvctlConfig, hostname: str) -> StackSettings:
-    stack_dir = config.hostname_dir(hostname)
+    stack_dir, _ = resolve_stack_dir(config, hostname)
     path = stack_config_path(stack_dir)
     data = load_stack_config_data(stack_dir)
     profile_name = (

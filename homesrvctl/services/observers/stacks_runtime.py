@@ -25,7 +25,7 @@ def observe_stack_runtime(
     issues: list[str] = []
     docker_available = command_exists_func("docker")
 
-    if not config.sites_root.exists():
+    if not config.sites_root.exists() and not config.apps_root.exists():
         finished_at = utc_now_iso()
         issue = f"sites root does not exist: {config.sites_root}"
         return ObserverResult(

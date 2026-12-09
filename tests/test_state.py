@@ -362,3 +362,57 @@ def test_list_refresh_updates_cache_and_returns_cached_json(monkeypatch, tmp_pat
     assert payload["sites"][0]["hostname"] == "app.example.com"
     assert payload["sites"][0]["profile"] == "edge"
     assert StateStore(db_path).has_cached_stack_data() is True
+
+
+def test_list_refresh_and_deploy_dry_run_support_apps_root(monkeypatch, tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    sites_root = tmp_path / "sites"
+    apps_root = tmp_path / "apps"
+    db_path = tmp_path / "state" / "homesrvctl.db"
+    config_dir = home / ".config" / "homesrvctl"
+    config_dir.mkdir(parents=True, exist_ok=True)
+    (config_dir / "config.yml").write_text(
+        yaml.safe_dump(
+            {
+                "tunnel_name": "homesrvctl-tunnel",
+                "sites_root": str(sites_root),
+                "apps_root": str(apps_root),
+                "docker_network": "web",
+                "traefik_url": "http://localhost:80",
+                "cloudflared_config": "/srv/homesrvctl/cloudflared/config.yml",
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("HOME", str(home))
+
+    _write_stack(sites_root, "example.com")
+    app_dir = apps_root / "filedrop"
+    app_dir.mkdir(parents=True)
+    (app_dir / "compose.yml").write_text("services:\n  web:\n    image: nginx:alpine\n", encoding="utf-8")
+
+    runner = CliRunner()
+    list_result = runner.invoke(app, ["list", "--live", "--json"])
+    assert list_result.exit_code == 0, list_result.output
+    list_payload = json.loads(list_result.output)
+    assert [item["hostname"] for item in list_payload["sites"]] == ["example.com", "filedrop"]
+
+    refresh_result = runner.invoke(app, ["refresh", "--stack", "filedrop", "--db-path", str(db_path), "--json"])
+    assert refresh_result.exit_code == 0, refresh_result.output
+    refresh_payload = json.loads(refresh_result.output)
+    assert refresh_payload["ok"] is True
+    assert refresh_payload["stacks"][0]["hostname"] == "filedrop"
+    assert refresh_payload["stacks"][0]["stack_dir"] == str(app_dir)
+
+    config_result = runner.invoke(app, ["config", "show", "--stack", "filedrop", "--json"])
+    assert config_result.exit_code == 0, config_result.output
+    config_payload = json.loads(config_result.output)
+    assert config_payload["stack"]["stack_dir"] == str(app_dir)
+
+    for action in ("up", "down", "restart"):
+        deploy_result = runner.invoke(app, [action, "filedrop", "--dry-run", "--json"])
+        assert deploy_result.exit_code == 0, deploy_result.output
+        deploy_payload = json.loads(deploy_result.output)
+        assert deploy_payload["ok"] is True
+        assert deploy_payload["stack_dir"] == str(app_dir)

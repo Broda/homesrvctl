@@ -45,7 +45,7 @@ from homesrvctl.tui.prompts import (
     TextEntryScreen,
     ToolActionMenuScreen,
 )
-from homesrvctl.utils import validate_bare_domain, validate_hostname
+from homesrvctl.utils import is_internal_hostname, validate_bare_domain, validate_hostname
 
 
 POST_STACK_ACTION_REFRESH_SECONDS = 2.0
@@ -518,11 +518,12 @@ class HomesrvctlTextualApp(App[None]):
             self._render()
             return
         hostname = str(item.get("hostname", ""))
-        is_apex_domain = True
-        try:
-            validate_bare_domain(hostname)
-        except Exception:
-            is_apex_domain = False
+        is_apex_domain = not is_internal_hostname(hostname)
+        if is_apex_domain:
+            try:
+                validate_bare_domain(hostname)
+            except Exception:
+                is_apex_domain = False
         self.push_screen(
             StackActionMenuScreen(hostname=hostname, is_apex_domain=is_apex_domain),
             lambda selected_action: self._complete_stack_action_menu(hostname, selected_action),
@@ -547,6 +548,10 @@ class HomesrvctlTextualApp(App[None]):
             self._render()
             return
         hostname = str(item.get("hostname", ""))
+        if is_internal_hostname(hostname):
+            self.status_message = f"domain repair is not available for internal or app stacks: {hostname}"
+            self._render()
+            return
         try:
             validate_bare_domain(hostname)
         except Exception:
@@ -937,6 +942,11 @@ class HomesrvctlTextualApp(App[None]):
                 self._render()
                 return
             hostname = str(item.get("hostname", ""))
+        if is_internal_hostname(hostname):
+            action_label = "domain add/remove" if action in {"domain-add", "domain-remove"} else action
+            self.status_message = f"{action_label} is not available for internal or app stacks: {hostname}"
+            self._render()
+            return
         try:
             validate_bare_domain(hostname)
         except Exception:

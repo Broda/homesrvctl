@@ -729,13 +729,14 @@ def test_app_init_jekyll_template_creates_scaffold(monkeypatch, tmp_path: Path) 
     assert "http://127.0.0.1/" in compose
     assert "site/_site" in dockerignore
     assert "site/.jekyll-cache" in dockerignore
-    assert "FROM ruby:3.3-alpine AS build" in dockerfile
+    assert "FROM ruby:3.4-alpine AS build" in dockerfile
     assert "bundle exec jekyll build" in dockerfile
     assert "FROM nginx:alpine" in dockerfile
     assert "docker compose up --build" in readme
     assert "Replace the generated contents under `site/`" in readme
     assert "Gemfile" in readme
     assert 'gem "jekyll"' in gemfile
+    assert 'gem "bigdecimal"' in gemfile
     assert 'title: "blog.example.com"' in config_yml
     assert "blog.example.com" in index_md
 
@@ -887,16 +888,19 @@ def test_app_init_rust_react_postgres_template_artifacts_stay_coherent(monkeypat
     assert "DATABASE_URL: postgresql://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:-change-me}@postgres:5432/${POSTGRES_DB:-app}" in compose
     assert "frontend/dist" in dockerignore
     assert "api/target" in dockerignore
-    assert "FROM node:22.23.4-alpine AS build" in frontend_dockerfile
+    assert "FROM node:24.24.0-alpine AS build" in frontend_dockerfile
     assert "npm run build" in frontend_dockerfile
     assert "FROM nginx:alpine" in frontend_dockerfile
-    assert '"react": "^18.3.1"' in frontend_package
-    assert '"vite": "^6.4.4"' in frontend_package
+    assert '"react": "^19.3.1"' in frontend_package
+    assert '"vite": "^8.4.2"' in frontend_package
     assert "grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));" in frontend_styles
-    assert "FROM rust:1.88-bookworm AS build" in api_dockerfile
+    assert "FROM rust:1.100-trixie AS build" in api_dockerfile
+    assert "FROM debian:trixie-slim" in api_dockerfile
     assert "apt-get install -y --no-install-recommends ca-certificates wget" in api_dockerfile
     assert 'name = "app-example-com-api"' in api_cargo
+    assert 'axum = "0.8"' in api_cargo
     assert 'sqlx = { version = "0.8"' in api_cargo
+    assert "image: postgres:17-alpine" in compose
     assert 'unwrap_or_else(|_| "postgresql://app:change-me@postgres:5432/app".to_string())' in api_main
     assert 'SELECT current_database()' in api_main
     assert 'Replace api/src/main.rs with your real Rust API.' in api_main
@@ -1016,6 +1020,7 @@ def test_app_init_python_template_artifacts_stay_coherent(monkeypatch, tmp_path:
     assert "PORT: ${PORT:-8000}" in compose
     assert "loadbalancer.server.port=8000" in compose
     assert "http://127.0.0.1:${PORT:-8000}/healthz" in compose
+    assert "FROM python:3.14-alpine" in dockerfile
     assert "EXPOSE 8000" in dockerfile
     assert "ENV PYTHONDONTWRITEBYTECODE=1" in dockerfile
     assert "python -m pip install --no-cache-dir -r requirements.txt" in dockerfile

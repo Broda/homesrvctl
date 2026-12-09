@@ -6,10 +6,12 @@ import os
 from typing import Callable
 
 from homesrvctl.cloudflare import CloudflareApiClient, CloudflareApiError
+from homesrvctl.config import load_stack_config_data
 from homesrvctl.models import HomesrvctlConfig
 from homesrvctl.services.observers.models import ObservationRecord, ObserverResult
 from homesrvctl.services.refresh import utc_now_iso
-from homesrvctl.services.stacks import iter_stack_dirs
+from homesrvctl.services.stacks import iter_stack_entries
+from homesrvctl.utils import is_internal_stack
 
 SES_PROVIDER_OBSERVER = "ses_provider"
 SES_DOMAIN_ENV = "HOMESRVCTL_SES_DOMAINS"
@@ -199,10 +201,13 @@ def _candidate_domains(config: HomesrvctlConfig, env: dict[str, str]) -> list[st
     env_domains = env.get(SES_DOMAIN_ENV, "")
     if env_domains.strip():
         return sorted({domain.strip().lower().rstrip(".") for domain in env_domains.split(",") if domain.strip()})
-    if not config.sites_root.exists():
+    if not config.sites_root.exists() and not config.apps_root.exists():
         return []
     domains: set[str] = set()
-    for stack_dir in iter_stack_dirs(config):
+    for stack_dir, kind in iter_stack_entries(config):
+        local_config = load_stack_config_data(stack_dir)
+        if is_internal_stack(stack_dir.name, local_config=local_config, deployment_kind=kind):
+            continue
         labels = stack_dir.name.lower().rstrip(".").split(".")
         if len(labels) >= 2:
             domains.add(".".join(labels[-2:]))

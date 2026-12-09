@@ -9,6 +9,9 @@ The format is loosely based on Keep a Changelog, but kept simple for this projec
 ## Unreleased
 
 ### Changed
+- Extended `apps_root` stack discovery and targeting beyond `sites` to core commands (`list`, `up`/`down`/`restart`/`cleanup`, `doctor`, `refresh`, `observe`, `ports list`, `config show --stack`, and the TUI).
+- Added private/internal stack detection (`*.internal`, `*.ts.net`, `*.local`, `*.lan`, `*.home.arpa`, non-hostname `apps_root` directories, and stack-local `exposure: internal|private|local|tailscale` or `public: false`) so `doctor`, Cloudflare/SES observers, and TUI domain status skip public ingress/DNS/HTTPS checks cleanly.
+- Refreshed scaffold container and dependency pins across templates: Python `3.14-alpine`, Ruby `3.4-alpine` (with Ruby 3.4 Jekyll gems `bigdecimal`/`csv`/`base64`/`logger`), Node `24.24.0-alpine`, React `^19.3.1` + Vite `^8.4.2` + `@vitejs/plugin-react ^6.3.1`, Rust `1.100-trixie` + `debian:trixie-slim` (`axum 0.8`, `tokio 1.54`), and `postgres:17-alpine`.
 - Streamlined repository agent/maintenance docs (`AGENTS.md`, `CLAUDE.md`, `ARCHITECTURE.md`, `ROADMAP.md`), removed redundant `FILE_MAP.md` and `PROJECT_CONTEXT.md`, and made GitHub wiki updates optional for major feature pushes/releases.
 - Updated Python tooling to target Python 3.14 locally (`.python-version`, `pyproject.toml` classifiers), streamlined CI into a single Python 3.14 workflow (`ci.yml`) with `ruff` lint checks and concurrency cancellation, removed the redundant `python-checks.yml` wrapper, and path-filtered Node/React container checks to template changes.
 - Made Docker Compose–managed `cloudflared` a first-class, preferred runtime across `cloudflared status`, `cloudflared setup`, `cloudflared restart`, `validate`, observers, and `bootstrap wiring` (defaulting to `--runtime docker` while preserving `--runtime systemd`).
@@ -31,9 +34,7 @@ The format is loosely based on Keep a Changelog, but kept simple for this projec
 - Added safe site annotations for app-backed hostnames, including deployment kind, app/component names, explicit stack directories, hostnames, and volume paths.
 - Added read-only `homesrvctl sites plan <operation> <site>` for policy-aware operation planning before guarded `restart`, `compose-up`, and `compose-pull` workflows.
 - Added read-only `homesrvctl sites` catalog commands for site operations metadata, including compact list, full inventory, per-site info, validation, and optional safe annotations from `~/.config/homesrvctl/sites.yaml`.
-- Added operation history commands and sanitized operation recording for OpenTofu mail plan/apply workflows.
-- Added explicit saved-plan OpenTofu apply support for SES/Cloudflare DNS mail workspaces.
-- Added plan-only OpenTofu workspace rendering and planning for SES/Cloudflare DNS mail infrastructure.
+- Added operation history commands (`operations list` / `operations show`) backed by sanitized SQLite operation records.
 - Added read-only AWS SES provider observer support for outbound mail readiness.
 - Added read-only Cloudflare provider observer support for domain/DNS/tunnel readiness.
 - Added read-only local runtime observers for Docker Compose stack status, `cloudflared` runtime/config state, and Traefik reachability.

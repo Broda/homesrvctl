@@ -15,6 +15,17 @@ DOMAIN_RE = re.compile(
     r"^(?=.{1,253}$)(?!-)(?:[a-zA-Z0-9-]{1,63}\.)+[A-Za-z]{2,63}$"
 )
 
+STACK_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
+INTERNAL_HOSTNAME_SUFFIXES: tuple[str, ...] = (
+    ".internal",
+    ".local",
+    ".localhost",
+    ".lan",
+    ".home.arpa",
+    ".ts.net",
+)
+INTERNAL_EXPOSURE_VALUES: frozenset[str] = frozenset({"internal", "private", "local", "tailscale"})
+
 COMMON_SECOND_LEVEL_SUFFIXES = {"co", "com", "net", "org", "gov", "ac"}
 JSON_SCHEMA_VERSION = "1"
 
@@ -53,6 +64,43 @@ def validate_hostname(hostname: str) -> str:
     if not HOSTNAME_RE.match(candidate):
         raise typer.BadParameter(f"invalid hostname: {hostname}")
     return candidate
+
+
+def validate_stack_name(target: str) -> str:
+    candidate = target.strip()
+    if not candidate or "/" in candidate or "://" in candidate or "*" in candidate or candidate in {".", ".."}:
+        raise typer.BadParameter(f"invalid stack name or hostname: {target}")
+    if "." in candidate:
+        return validate_hostname(candidate)
+    if not STACK_NAME_RE.fullmatch(candidate):
+        raise typer.BadParameter(f"invalid stack name or hostname: {target}")
+    return candidate
+
+
+def is_internal_hostname(hostname: str) -> bool:
+    candidate = hostname.strip().lower().rstrip(".")
+    if not candidate or "." not in candidate:
+        return True
+    return any(candidate.endswith(suffix) for suffix in INTERNAL_HOSTNAME_SUFFIXES)
+
+
+def is_internal_stack(
+    target: str,
+    *,
+    local_config: dict[str, object] | None = None,
+    deployment_kind: str = "site",
+) -> bool:
+    if isinstance(local_config, dict):
+        exposure = str(local_config.get("exposure") or "").strip().lower()
+        if exposure in INTERNAL_EXPOSURE_VALUES:
+            return True
+        if exposure == "public":
+            return False
+        if "public" in local_config and isinstance(local_config["public"], bool):
+            return not local_config["public"]
+    if is_internal_hostname(target):
+        return True
+    return deployment_kind == "app" and "." not in target
 
 
 def validate_bare_domain(domain: str) -> str:

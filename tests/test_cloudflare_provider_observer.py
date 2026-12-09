@@ -308,3 +308,30 @@ def test_observe_run_default_does_not_run_cloudflare(monkeypatch, tmp_path: Path
 
     assert result.ok is True
     assert result.results == []
+
+
+def test_cloudflare_observer_skips_internal_and_apps_root_targets(monkeypatch, tmp_path: Path) -> None:
+    sites_root = tmp_path / "sites"
+    apps_root = tmp_path / "apps"
+    _write_stack(sites_root, "app.example.com")
+    _write_stack(sites_root, "automatethought-v1.internal")
+    _write_stack(sites_root, "private.example.com")
+    (sites_root / "private.example.com" / "homesrvctl.yml").write_text("exposure: internal\n", encoding="utf-8")
+    _write_stack(apps_root, "filedrop")
+    monkeypatch.setattr(cloudflare_provider, "inspect_configured_tunnel", lambda config: _inspection())
+
+    result = cloudflare_provider.observe_cloudflare_provider(
+        HomesrvctlConfig(sites_root=sites_root, apps_root=apps_root, cloudflare_api_token="test-token"),
+        client_factory=lambda token: FakeCloudflareClient(token),
+    )
+
+    assert result.ok is True
+    assert result.status == "ready"
+    data = result.observations[0].data
+    assert data["target_count"] == 1
+    assert [item["hostname"] for item in data["domain_results"]] == ["app.example.com"]
+    assert data["skipped_internal_targets"] == [
+        "automatethought-v1.internal",
+        "private.example.com",
+        "filedrop",
+    ]

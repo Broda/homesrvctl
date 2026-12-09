@@ -31,9 +31,8 @@ See [`ARCHITECTURE.md`](ARCHITECTURE.md) for layer ownership. Key rules:
 
 - **Thin commands**: `homesrvctl/commands/` orchestrates and formats output; business logic lives in `services/`, `cloudflare.py`, `cloudflared.py`, `cloudflared_service.py`, `config.py`, and `models.py`.
 - **Convergent mutations**: prefer idempotent mutation commands with `--dry-run` and `--json`. Never prompt for `sudo`.
-- **Rebuildable state, no secrets**: SQLite (`homesrvctl/state/`) is a rebuildable cache/history, never the source of truth, and must not store tokens, credentials, or plan contents.
+- **Rebuildable state, no secrets**: SQLite (`homesrvctl/state/`) is a rebuildable cache/history, never the source of truth, and must not store tokens or credentials.
 - **Strict read-only surfaces**: `sites`, `observe`, and `daemon` must not mutate stacks/providers, read `.env` files, or emit Compose `environment` values.
-- **Guarded OpenTofu**: `infra apply` is foreground-only and saved-plan-only (no destroy/import/background apply).
 - **Narrow scaffolds**: keep templates small, deployable hosting baselines (`rust-react-postgres` is the single deliberate full-stack exception), registered in `homesrvctl/template_catalog.py`.
 
 ## Documentation

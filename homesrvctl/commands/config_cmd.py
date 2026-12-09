@@ -13,7 +13,7 @@ from homesrvctl.config import (
     load_stack_settings,
     stack_settings_sources,
 )
-from homesrvctl.utils import info, success, with_json_schema
+from homesrvctl.utils import info, success, validate_stack_name, with_json_schema
 
 config_cli = typer.Typer(help="Manage homesrvctl configuration.")
 
@@ -136,6 +136,7 @@ def config_show(
 
     if stack:
         try:
+            stack = validate_stack_name(stack)
             settings = load_stack_settings(config, stack)
         except typer.BadParameter as exc:
             if json_output:

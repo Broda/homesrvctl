@@ -15,35 +15,35 @@ def test_state_store_operation_helpers_create_finish_fail_and_filter(tmp_path: P
     store = StateStore(db_path)
     store.initialize("2026-05-17T00:00:00Z")
     first_id = store.create_operation(
-        operation_type="infra.plan.mail",
-        target_type="domain",
+        operation_type="stack.up",
+        target_type="stack",
         target="example.com",
         status="running",
         started_at="2026-05-17T00:00:01Z",
-        summary="planning",
-        data={"workspace_path": "/tmp/workspace"},
+        summary="starting stack",
+        data={"stack_dir": "/tmp/sites/example.com"},
     )
     second_id = store.create_operation(
-        operation_type="infra.apply.mail",
-        target_type="domain",
+        operation_type="stack.restart",
+        target_type="stack",
         target="example.net",
         status="running",
         started_at="2026-05-17T00:00:02Z",
-        summary="applying",
+        summary="restarting stack",
     )
 
     store.finish_operation(
         first_id,
         finished_at="2026-05-17T00:00:03Z",
-        summary="planned",
-        data={"has_changes": True},
+        summary="started",
+        data={"started": True},
     )
     store.fail_operation(
         second_id,
         finished_at="2026-05-17T00:00:04Z",
-        summary="apply failed",
-        error="tofu failed",
-        data={"applied": False},
+        summary="restart failed",
+        error="docker compose failed",
+        data={"restarted": False},
     )
 
     newest_first = store.list_operations(limit=10)
@@ -57,7 +57,7 @@ def test_state_store_operation_helpers_create_finish_fail_and_filter(tmp_path: P
     decoded = get_operation(db_path=db_path, operation_id=first_id)
     assert decoded.ok is True
     assert decoded.operation is not None
-    assert decoded.operation.data == {"has_changes": True}
+    assert decoded.operation.data == {"started": True}
 
 
 def test_operations_list_missing_db_json_reports_issue(tmp_path: Path) -> None:
@@ -149,15 +149,15 @@ def test_operations_service_filters(tmp_path: Path) -> None:
     store = StateStore(db_path)
     store.initialize("2026-05-17T00:00:00Z")
     store.create_operation(
-        operation_type="infra.plan.mail",
-        target_type="domain",
+        operation_type="stack.up",
+        target_type="stack",
         target="example.com",
         status="completed",
         started_at="2026-05-17T00:00:01Z",
     )
     store.create_operation(
-        operation_type="infra.apply.mail",
-        target_type="domain",
+        operation_type="stack.restart",
+        target_type="stack",
         target="example.net",
         status="failed",
         started_at="2026-05-17T00:00:02Z",
@@ -166,10 +166,10 @@ def test_operations_service_filters(tmp_path: Path) -> None:
     result = list_operations(
         db_path=db_path,
         status="failed",
-        operation_type="infra.apply.mail",
+        operation_type="stack.restart",
         target="example.net",
     )
 
     assert result.ok is True
     assert result.count == 1
-    assert result.operations[0].operation_type == "infra.apply.mail"
+    assert result.operations[0].operation_type == "stack.restart"

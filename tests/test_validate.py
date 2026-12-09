@@ -720,3 +720,57 @@ def test_collect_cloudflared_config_issues_reports_blocking_shadowed_hostname(tm
     assert issues[0].severity == "blocking"
     assert issues[0].code == "wildcard-shadows-hostname"
     assert "may shadow later hostname example.com" in issues[0].detail
+
+
+def test_build_hostname_doctor_report_skips_public_checks_for_internal_and_app_stacks(
+    monkeypatch, tmp_path: Path
+) -> None:
+    sites_root = tmp_path / "sites"
+    apps_root = tmp_path / "apps"
+
+    internal_dir = sites_root / "automatethought-v1.internal"
+    internal_dir.mkdir(parents=True)
+    (internal_dir / "compose.yml").write_text("services: {}\n", encoding="utf-8")
+
+    explicit_dir = sites_root / "private.example.com"
+    explicit_dir.mkdir(parents=True)
+    (explicit_dir / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+    (explicit_dir / "homesrvctl.yml").write_text("exposure: internal\n", encoding="utf-8")
+
+    app_dir = apps_root / "filedrop"
+    app_dir.mkdir(parents=True)
+    (app_dir / "compose.yml").write_text("services: {}\n", encoding="utf-8")
+
+    config = HomesrvctlConfig(
+        tunnel_name="homesrvctl-tunnel",
+        sites_root=sites_root,
+        apps_root=apps_root,
+        docker_network="web",
+        traefik_url="http://localhost:80",
+        cloudflared_config=tmp_path / "missing-cloudflared.yml",
+    )
+
+    def fake_run_command(command: list[str], cwd: Path | None = None, dry_run: bool = False, quiet: bool = False) -> CommandResult:
+        if command[:4] == ["docker", "compose", "ps", "--format"]:
+            return CommandResult(command, 0, '{"Name":"a"}\n{"Name":"b"}\n', "")
+        raise AssertionError(f"unexpected command: {command}")
+
+    def fail_urlopen(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        raise AssertionError("internal stacks should not probe external HTTPS or host-header HTTP")
+
+    monkeypatch.setattr(validate_cmd, "run_command", fake_run_command)
+    monkeypatch.setattr(validate_cmd.urllib.request, "urlopen", fail_urlopen)
+
+    for target, expected_dir in (
+        ("automatethought-v1.internal", internal_dir),
+        ("private.example.com", explicit_dir),
+        ("filedrop", app_dir),
+    ):
+        checks = validate_cmd.build_hostname_doctor_report(config, target)
+        indexed = {check.name: check for check in checks}
+        assert all(check.ok for check in checks), [(c.name, c.ok, c.detail) for c in checks]
+        assert indexed["hostname directory"].detail == str(expected_dir)
+        assert indexed["docker compose ps"].detail == "2 container(s) reported"
+        assert "skipped for internal/" in indexed["cloudflared ingress hostname"].detail
+        assert "skipped for internal/" in indexed["host-header request"].detail
+        assert "skipped for internal/" in indexed["external HTTPS request"].detail

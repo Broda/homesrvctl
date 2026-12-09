@@ -3834,3 +3834,17 @@ def test_click_driven_prompt_then_cancel_keyboard(monkeypatch) -> None:
 
     asyncio.run(_run())
     assert dismissed == [None]
+
+
+def test_tui_domain_status_skips_internal_and_app_stacks(monkeypatch) -> None:
+    def fail_run(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        raise AssertionError("internal stacks should not invoke domain status subcommand")
+
+    monkeypatch.setattr(data, "run_json_subcommand", fail_run)
+
+    for target in ("automatethought-v1.internal", "filedrop"):
+        payload = data.run_stack_domain_status(target)
+        assert payload["ok"] is True
+        assert payload["skipped"] is True
+        detail = data.render_domain_status_detail(target, payload)
+        assert any("Not applicable for internal or app stacks" in line for line in detail)

@@ -22,10 +22,22 @@ from homesrvctl.cloudflared import (
     test_cloudflared_config,
 )
 from homesrvctl.cloudflared_service import detect_cloudflared_runtime
-from homesrvctl.config import find_compose_file, load_config, load_stack_settings, stack_routing_context
+from homesrvctl.config import (
+    find_compose_file,
+    load_config,
+    load_stack_config_data,
+    load_stack_settings,
+    resolve_stack_dir,
+    stack_routing_context,
+)
 from homesrvctl.models import CheckResult, HomesrvctlConfig
 from homesrvctl.shell import command_exists, run_command
-from homesrvctl.utils import bullet_report, validate_hostname, with_json_schema
+from homesrvctl.utils import (
+    bullet_report,
+    is_internal_stack,
+    validate_stack_name,
+    with_json_schema,
+)
 
 
 def validate() -> None:
@@ -118,10 +130,16 @@ def build_hostname_doctor_report(
     global_sources: dict[str, str] | None = None,
     quiet: bool = False,
 ) -> list[CheckResult]:
-    valid_hostname = validate_hostname(hostname)
-    stack_dir = config.hostname_dir(valid_hostname)
+    valid_hostname = validate_stack_name(hostname)
+    stack_dir, deployment_kind = resolve_stack_dir(config, valid_hostname)
     compose_file = find_compose_file(stack_dir)
     stack_settings = load_stack_settings(config, valid_hostname)
+    local_config = load_stack_config_data(stack_dir)
+    internal_stack = is_internal_stack(
+        valid_hostname,
+        local_config=local_config,
+        deployment_kind=deployment_kind,
+    )
     routing = stack_routing_context(config, valid_hostname, global_sources)
 
     checks = [
@@ -151,6 +169,14 @@ def build_hostname_doctor_report(
         )
     else:
         checks.append(CheckResult("docker compose ps", False, "skipped because no compose file was found"))
+
+    if internal_stack:
+        skip_detail = f"skipped for internal/{deployment_kind} stack {valid_hostname}"
+        checks.append(CheckResult("cloudflared ingress hostname", True, skip_detail))
+        checks.append(_check_ingress_target_entrypoint(stack_settings.traefik_url))
+        checks.append(CheckResult("host-header request", True, skip_detail))
+        checks.append(CheckResult("external HTTPS request", True, skip_detail))
+        return checks
 
     checks.append(_check_cloudflared_hostname(config, valid_hostname))
     checks.extend(_check_cloudflared_ingress_warnings(config))
@@ -282,9 +308,17 @@ def _compose_ps_detail(result) -> str:
     try:
         parsed = json.loads(raw)
     except json.JSONDecodeError:
+        try:
+            parsed_lines = [json.loads(line) for line in raw.splitlines() if line.strip()]
+        except json.JSONDecodeError:
+            return raw
+        if parsed_lines and all(isinstance(item, dict) for item in parsed_lines):
+            return f"{len(parsed_lines)} container(s) reported"
         return raw
     if isinstance(parsed, list):
         return f"{len(parsed)} container(s) reported"
+    if isinstance(parsed, dict):
+        return "1 container(s) reported"
     return "compose returned container state"
 
 

@@ -14,10 +14,12 @@ from homesrvctl.cloudflare import (
     local_tunnel_cname_target,
     tunnel_cname_target_for_account,
 )
+from homesrvctl.config import load_stack_config_data
 from homesrvctl.models import HomesrvctlConfig
 from homesrvctl.services.observers.models import ObservationRecord, ObserverResult
 from homesrvctl.services.refresh import utc_now_iso
-from homesrvctl.services.stacks import iter_stack_dirs
+from homesrvctl.services.stacks import iter_stack_entries
+from homesrvctl.utils import is_internal_stack
 
 CLOUDFLARE_PROVIDER_OBSERVER = "cloudflare_provider"
 
@@ -29,7 +31,7 @@ def observe_cloudflare_provider(
 ) -> ObserverResult:
     started_at = utc_now_iso()
     token_configured = bool(config.cloudflare_api_token.strip())
-    hostnames = _stack_hostnames(config)
+    hostnames, skipped_internal = _stack_hostnames(config)
     issues: list[str] = []
     next_steps: list[str] = []
 
@@ -38,6 +40,7 @@ def observe_cloudflare_provider(
         "configured_tunnel": config.tunnel_name,
         "targets": hostnames,
         "target_count": len(hostnames),
+        "skipped_internal_targets": skipped_internal,
         "zones_found": [],
         "zone_lookups_attempted": [],
         "dns_records_checked": 0,
@@ -171,10 +174,18 @@ def observe_cloudflare_provider(
     return _result(started_at, status, summary, data, issues)
 
 
-def _stack_hostnames(config: HomesrvctlConfig) -> list[str]:
-    if not config.sites_root.exists():
-        return []
-    return [path.name for path in iter_stack_dirs(config)]
+def _stack_hostnames(config: HomesrvctlConfig) -> tuple[list[str], list[str]]:
+    if not config.sites_root.exists() and not config.apps_root.exists():
+        return [], []
+    public_targets: list[str] = []
+    skipped_internal: list[str] = []
+    for path, kind in iter_stack_entries(config):
+        local_config = load_stack_config_data(path)
+        if is_internal_stack(path.name, local_config=local_config, deployment_kind=kind):
+            skipped_internal.append(path.name)
+            continue
+        public_targets.append(path.name)
+    return public_targets, skipped_internal
 
 
 def _resolve_zone_for_hostname(client: object, hostname: str) -> dict[str, object]:

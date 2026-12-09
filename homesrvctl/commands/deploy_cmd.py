@@ -6,18 +6,18 @@ from pathlib import Path
 
 import typer
 
-from homesrvctl.config import find_compose_file, load_config, load_config_details
+from homesrvctl.config import find_compose_file, load_config, load_config_details, resolve_stack_dir
 from homesrvctl.services.stacks import list_stacks as build_stack_list
 from homesrvctl.shell import CommandResult, require_success, run_command
 from homesrvctl.state.db import default_state_db_path
 from homesrvctl.state.store import StateStore
-from homesrvctl.utils import info, success, validate_hostname, warn, with_json_schema
+from homesrvctl.utils import info, success, validate_stack_name, warn, with_json_schema
 
 
 def _resolve_stack_dir(hostname: str) -> Path:
     config = load_config()
-    valid_hostname = validate_hostname(hostname)
-    stack_dir = config.hostname_dir(valid_hostname)
+    valid_hostname = validate_stack_name(hostname)
+    stack_dir, _ = resolve_stack_dir(config, valid_hostname)
     compose_file = find_compose_file(stack_dir)
     if not stack_dir.exists():
         raise typer.BadParameter(f"hostname directory does not exist: {stack_dir}")
@@ -63,9 +63,9 @@ def cleanup(
     json_output: bool = typer.Option(False, "--json", help="Print the result as JSON."),
 ) -> None:
     """Stop a hostname stack and remove its stack directory."""
-    valid_hostname = validate_hostname(hostname)
+    valid_hostname = validate_stack_name(hostname)
     config = load_config()
-    stack_dir = config.hostname_dir(valid_hostname)
+    stack_dir, _ = resolve_stack_dir(config, valid_hostname)
     commands: list[dict[str, object]] = []
 
     if not stack_dir.exists():
@@ -229,7 +229,7 @@ def doctor(
     from homesrvctl.commands.validate_cmd import build_hostname_doctor_report
 
     config, global_sources = load_config_details()
-    valid_hostname = validate_hostname(hostname)
+    valid_hostname = validate_stack_name(hostname)
     results = build_hostname_doctor_report(config, valid_hostname, global_sources, quiet=json_output)
     failures = [item for item in results if _doctor_check_is_blocking_failure(item)]
     advisories = [item for item in results if _doctor_check_severity(item) == "advisory"]
