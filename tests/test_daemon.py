@@ -242,42 +242,6 @@ def test_daemon_run_once_observe_cloudflare_invokes_provider_observer(monkeypatc
     assert calls[0]["cloudflared"] is False
     assert calls[0]["traefik"] is False
     assert calls[0]["cloudflare"] is True
-    assert calls[0]["ses"] is False
-
-
-def test_daemon_run_once_observe_ses_invokes_provider_observer(monkeypatch, tmp_path: Path) -> None:
-    home = tmp_path / "home"
-    sites_root = tmp_path / "sites"
-    db_path = tmp_path / "state" / "homesrvctl.db"
-    _write_config(home, sites_root)
-    _write_stack(sites_root, "app.example.com")
-    monkeypatch.setenv("HOME", str(home))
-    calls: list[dict[str, object]] = []
-
-    def fake_run_observers(**kwargs) -> ObserverRunResult:  # noqa: ANN003
-        calls.append(kwargs)
-        return ObserverRunResult(
-            ok=True,
-            db_path=kwargs["db_path"],
-            started_at="2026-05-17T00:00:00Z",
-            finished_at="2026-05-17T00:00:00Z",
-            results=[],
-            issues=[],
-        )
-
-    monkeypatch.setattr(daemon_service, "run_observers", fake_run_observers)
-
-    result = CliRunner().invoke(
-        app,
-        ["daemon", "run", "--once", "--observe-ses", "--db-path", str(db_path), "--json"],
-    )
-
-    assert result.exit_code == 0, result.output
-    assert calls[0]["stack_runtime"] is False
-    assert calls[0]["cloudflared"] is False
-    assert calls[0]["traefik"] is False
-    assert calls[0]["cloudflare"] is False
-    assert calls[0]["ses"] is True
 
 
 def test_daemon_run_once_without_provider_flag_does_not_invoke_observers(monkeypatch, tmp_path: Path) -> None:

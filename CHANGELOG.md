@@ -8,40 +8,31 @@ The format is loosely based on Keep a Changelog, but kept simple for this projec
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-09
+
+### Added
+- Added a SQLite-backed local state-store foundation (`db init|status|rebuild`, `refresh`) and cache-aware `list` / TUI stack loading (`--cached`, `--live`, `--refresh`).
+- Added a read-only observer daemon (`daemon run|status|install|uninstall|start|stop|restart|logs`) with systemd unit lifecycle management.
+- Added read-only runtime and provider observers (`observe run|status`) for Docker Compose stack status, local `cloudflared` runtime/config state, Traefik reachability, and opt-in Cloudflare DNS/zone/tunnel readiness (`--cloudflare`).
+- Added operation history commands (`operations list` / `operations show`) backed by sanitized SQLite operation records.
+- Added read-only `homesrvctl sites` catalog commands (`list`, `inventory`, `info`, `validate`, and policy-aware `plan restart|compose-up|compose-pull`) with optional safe annotations in `~/.config/homesrvctl/sites.yaml`.
+- Added `apps_root` and `volumes_root` config fields for multi-root deployments alongside `sites_root`, with safe site annotations mapping app-backed hostnames to component stacks under `apps_root`.
+- Added private/internal stack detection (`*.internal`, `*.ts.net`, `*.local`, `*.lan`, `*.home.arpa`, non-hostname `apps_root` directories, and stack-local `exposure: internal|private|local|tailscale` or `public: false`) so `doctor`, Cloudflare observer, and TUI domain status skip public ingress/DNS/HTTPS checks cleanly.
+
 ### Changed
 - Extended `apps_root` stack discovery and targeting beyond `sites` to core commands (`list`, `up`/`down`/`restart`/`cleanup`, `doctor`, `refresh`, `observe`, `ports list`, `config show --stack`, and the TUI).
-- Added private/internal stack detection (`*.internal`, `*.ts.net`, `*.local`, `*.lan`, `*.home.arpa`, non-hostname `apps_root` directories, and stack-local `exposure: internal|private|local|tailscale` or `public: false`) so `doctor`, Cloudflare/SES observers, and TUI domain status skip public ingress/DNS/HTTPS checks cleanly.
-- Refreshed scaffold container and dependency pins across templates: Python `3.14-alpine`, Ruby `3.4-alpine` (with Ruby 3.4 Jekyll gems `bigdecimal`/`csv`/`base64`/`logger`), Node `24.24.0-alpine`, React `^19.3.1` + Vite `^8.4.2` + `@vitejs/plugin-react ^6.3.1`, Rust `1.100-trixie` + `debian:trixie-slim` (`axum 0.8`, `tokio 1.54`), and `postgres:17-alpine`.
-- Streamlined repository agent/maintenance docs (`AGENTS.md`, `CLAUDE.md`, `ARCHITECTURE.md`, `ROADMAP.md`), removed redundant `FILE_MAP.md` and `PROJECT_CONTEXT.md`, and made GitHub wiki updates optional for major feature pushes/releases.
-- Updated Python tooling to target Python 3.14 locally (`.python-version`, `pyproject.toml` classifiers), streamlined CI into a single Python 3.14 workflow (`ci.yml`) with `ruff` lint checks and concurrency cancellation, removed the redundant `python-checks.yml` wrapper, and path-filtered Node/React container checks to template changes.
-- Made Docker Compose–managed `cloudflared` a first-class, preferred runtime across `cloudflared status`, `cloudflared setup`, `cloudflared restart`, `validate`, observers, and `bootstrap wiring` (defaulting to `--runtime docker` while preserving `--runtime systemd`).
-- Hardened `bootstrap runtime` Traefik Compose generation so both web (`127.0.0.1:80:80`) and dashboard/API (`127.0.0.1:8081:8080`) ports bind to loopback only, created `apps_root`/`volumes_root` during runtime bootstrap, and updated outdated Raspberry Pi–specific copy to general Debian/Ubuntu Linux servers.
+- Made Docker Compose–managed `cloudflared` a first-class, preferred runtime across `cloudflared status`, `cloudflared setup`, `cloudflared restart`, `validate`, observers, and `bootstrap wiring` (defaulting to `--runtime docker` while preserving `--runtime systemd`), with its Prometheus metrics server bound to loopback (`127.0.0.1:20241`).
+- Hardened `bootstrap runtime` Traefik Compose generation so both web (`127.0.0.1:80:80`) and dashboard/API (`127.0.0.1:8081:8080`) ports bind to loopback only, created `apps_root`/`volumes_root` during runtime bootstrap, and updated Raspberry Pi–specific copy to general Debian/Ubuntu Linux servers.
 - Unified Compose filename discovery (`docker-compose.yml`, `docker-compose.yaml`, `compose.yml`, `compose.yaml`) across `up`/`down`/`restart`/`cleanup`, `list`, `refresh`, `doctor`, `ports list`, `observe run`, `app detect`, and `sites`.
-- Removed the unused legacy top-level `templates/` directory.
-- Upgraded the React scaffold to Vite 6.4.4 and React plugin 4.7.0 to resolve Vite/esbuild npm audit findings; container CI now audits build dependencies.
-- Updated Node application and React frontend build images to patched Node.js 22.23.4; existing deployments require separate Dockerfile updates and rebuilds.
-- Refreshed documentation to align the command overview, agent guidance, and file map with the current CLI, uv workflow, and template layout.
-- Developer workflow now uses uv for dependency sync, verification, CI setup, and builds.
-- Began the control-plane service/state architecture while preserving existing CLI behavior.
+- Refreshed scaffold container and dependency pins across templates: Python `3.14-alpine`, Ruby `3.4-alpine` (with Ruby 3.4 Jekyll gems `bigdecimal`/`csv`/`base64`/`logger`), Node `24.24.0-alpine`, React `^19.3.1` + Vite `^8.4.2` + `@vitejs/plugin-react ^6.3.1`, Rust `1.100-trixie` + `debian:trixie-slim` (`axum 0.8`, `tokio 1.54`), and `postgres:17-alpine`. Existing deployments require separate Dockerfile/package updates and rebuilds.
+- Migrated developer workflow, CI, and packaging to `uv` targeting Python 3.14 locally (`.python-version`, `pyproject.toml`), streamlined CI into a single Python 3.14 workflow (`ci.yml`) with `ruff` lint checks, and path-filtered Node/React container checks (including `npm audit`) to template changes.
+- Removed the unused legacy top-level `templates/` directory and streamlined repository maintenance docs (`AGENTS.md`, `CLAUDE.md`, `ARCHITECTURE.md`, `ROADMAP.md`).
 
 ### Fixed
 - Fixed `homesrvctl sites info`, `sites validate`, and `sites plan` to resolve unannotated deployments under `apps_root` when not present under `sites_root`.
 - Fixed `homesrvctl config show` to include `apps_root` and `volumes_root` in both JSON and text output.
+- Fixed `homesrvctl doctor` to handle multi-container NDJSON output from `docker compose ps --format json`.
 - Removed the leftover `cloudflared tunnel info` fallback in `homesrvctl validate` and cleaned up stale `bootstrap apply` / `stack creation` copy in bootstrap diagnostics.
-
-### Added
-- Added `apps_root` and `volumes_root` config fields so the read-only catalog can distinguish simple hostname-bound site stacks from product/app component deployments and persistent shared volume roots.
-- Added safe site annotations for app-backed hostnames, including deployment kind, app/component names, explicit stack directories, hostnames, and volume paths.
-- Added read-only `homesrvctl sites plan <operation> <site>` for policy-aware operation planning before guarded `restart`, `compose-up`, and `compose-pull` workflows.
-- Added read-only `homesrvctl sites` catalog commands for site operations metadata, including compact list, full inventory, per-site info, validation, and optional safe annotations from `~/.config/homesrvctl/sites.yaml`.
-- Added operation history commands (`operations list` / `operations show`) backed by sanitized SQLite operation records.
-- Added read-only AWS SES provider observer support for outbound mail readiness.
-- Added read-only Cloudflare provider observer support for domain/DNS/tunnel readiness.
-- Added read-only local runtime observers for Docker Compose stack status, `cloudflared` runtime/config state, and Traefik reachability.
-- Added systemd installation and lifecycle commands for the read-only daemon.
-- Added a read-only daemon runtime that can periodically refresh local stack cache state.
-- Added cache-aware stack listing and TUI dashboard support backed by the local SQLite state store.
-- Added a SQLite-backed local state-store foundation with `db` and `refresh` commands for cached local stack observations.
 
 ## 0.5.0 - 2026-05-12
 

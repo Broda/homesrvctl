@@ -71,18 +71,6 @@ uv run pytest -q
 
 The published Python distribution name is `homesrvctl`. The CLI command is also `homesrvctl`.
 
-The AWS SES observer uses optional AWS SDK support. Add it to an existing pipx install with:
-
-```bash
-pipx inject homesrvctl boto3
-```
-
-For a fresh install that should include SES observation support:
-
-```bash
-pipx install "homesrvctl[aws]"
-```
-
 ## Documentation
 
 Detailed operator guides live in the project wiki:
@@ -258,7 +246,6 @@ homesrvctl sites plan compose-up app.example.com --json
 homesrvctl sites plan compose-pull app.example.com --json
 homesrvctl observe run
 homesrvctl observe run --cloudflare
-homesrvctl observe run --ses
 homesrvctl observe status
 homesrvctl daemon run --once
 homesrvctl daemon status
@@ -285,9 +272,7 @@ sites:
 
 Only `display_name`, `owner`, `repo`, `tags`, `notes`, `source_project_paths`, `health_url`, `expected_statuses`, `deployment_kind`, `app`, `component`, `stack_dir`, `hostnames`, and `volume_paths` are accepted as annotations. Unsupported fields are ignored and reported as catalog issues.
 
-`observe run` snapshots read-only local runtime state into SQLite: Docker Compose stack status, local `cloudflared` runtime/config status, and configured Traefik URL reachability. Add `--cloudflare` to include read-only Cloudflare provider observation for token, zone, DNS, and tunnel readiness. Add `--ses` to include read-only AWS SES outbound mail readiness for account sending status, domain identity, DKIM, custom MAIL FROM, and related DNS requirements. `observe status` reads the latest cached observer results without running live checks.
-
-SES observation uses `AWS_REGION` or `AWS_DEFAULT_REGION` and the normal AWS credential provider chain. If no explicit domains are configured for this first observer slice, it infers candidate mail domains from stack hostnames; set `HOMESRVCTL_SES_DOMAINS=example.com,example.net` to provide exact mail domains.
+`observe run` snapshots read-only local runtime state into SQLite: Docker Compose stack status, local `cloudflared` runtime/config status, and configured Traefik URL reachability. Add `--cloudflare` to include read-only Cloudflare provider observation for token, zone, DNS, and tunnel readiness. `observe status` reads the latest cached observer results without running live checks.
 
 Inspect operation history:
 
@@ -305,7 +290,6 @@ homesrvctl daemon run --once
 homesrvctl daemon run --interval-seconds 60
 homesrvctl daemon run --observe-runtime --interval-seconds 60
 homesrvctl daemon run --observe-cloudflare --interval-seconds 300
-homesrvctl daemon run --observe-ses --interval-seconds 300
 homesrvctl daemon status
 ```
 
@@ -316,15 +300,14 @@ sudo homesrvctl daemon install
 sudo homesrvctl daemon install --now
 sudo homesrvctl daemon install --observe-runtime --now
 sudo homesrvctl daemon install --observe-cloudflare --now
-sudo homesrvctl daemon install --observe-ses --now
 homesrvctl daemon status
 sudo homesrvctl daemon restart
 sudo homesrvctl daemon uninstall
 ```
 
-`daemon install` writes `/etc/systemd/system/homesrvctl-daemon.service` by default and reloads systemd. Use `--now` to enable and start it immediately, or run `sudo systemctl enable --now homesrvctl-daemon.service` later. Add `--observe-runtime` to include the local runtime observers in the installed daemon, `--observe-cloudflare` to include the read-only Cloudflare provider observer, and `--observe-ses` to include the read-only SES provider observer. `daemon uninstall` removes the unit but leaves the SQLite state database, config, stack files, and logs intact.
+`daemon install` writes `/etc/systemd/system/homesrvctl-daemon.service` by default and reloads systemd. Use `--now` to enable and start it immediately, or run `sudo systemctl enable --now homesrvctl-daemon.service` later. Add `--observe-runtime` to include the local runtime observers in the installed daemon, and `--observe-cloudflare` to include the read-only Cloudflare provider observer. `daemon uninstall` removes the unit but leaves the SQLite state database, config, stack files, and logs intact.
 
-The daemon and observers are read-only. Stack runtime observation uses Docker Compose status commands only. `cloudflared` observation inspects local runtime/config state. Traefik observation checks the configured local URL with a short HTTP request. Cloudflare provider observation checks token, zone, DNS, and tunnel readiness; it does not create, repair, or delete DNS records. SES observation checks AWS/SES account, identity, DKIM, MAIL FROM, and DNS readiness; it does not create identities, mutate DNS, generate SMTP credentials, request production access, or send email. Backups, Cloudflare Email Routing, inbound SES, API/web, queued/background mutations, and direct mail-provider mutations remain out of scope.
+The daemon and observers are read-only. Stack runtime observation uses Docker Compose status commands only. `cloudflared` observation inspects local runtime/config state. Traefik observation checks the configured local URL with a short HTTP request. Cloudflare provider observation checks token, zone, DNS, and tunnel readiness; it does not create, repair, or delete DNS records. Backups, mail providers, API/web, queued/background mutations, and direct provider mutations remain out of scope.
 
 Manage a domain:
 
@@ -413,12 +396,12 @@ All JSON commands include a top-level `schema_version`.
 - `homesrvctl db status [--path PATH] [--json]`
 - `homesrvctl db rebuild [--path PATH] [--config-path PATH] [--json]`
 - `homesrvctl refresh [--stack HOSTNAME] [--dry-run] [--db-path PATH] [--config-path PATH] [--json]`
-- `homesrvctl observe run [--stack-runtime|--no-stack-runtime] [--cloudflared|--no-cloudflared] [--traefik|--no-traefik] [--cloudflare|--no-cloudflare] [--ses|--no-ses] [--all] [--db-path PATH] [--config-path PATH] [--json]`
+- `homesrvctl observe run [--stack-runtime|--no-stack-runtime] [--cloudflared|--no-cloudflared] [--traefik|--no-traefik] [--cloudflare|--no-cloudflare] [--all] [--db-path PATH] [--config-path PATH] [--json]`
 - `homesrvctl observe status [--db-path PATH] [--json]`
 - `homesrvctl operations list [--limit N] [--status STATUS] [--type TYPE] [--target TARGET] [--db-path PATH] [--json]`
 - `homesrvctl operations show OPERATION_ID [--db-path PATH] [--json]`
-- `homesrvctl daemon run [--interval-seconds SECONDS] [--once] [--db-path PATH] [--config-path PATH] [--observe-runtime] [--observe-cloudflare] [--observe-ses] [--json] [--quiet]`
-- `homesrvctl daemon install [--interval-seconds SECONDS] [--db-path PATH] [--config-path PATH] [--unit-name NAME] [--force] [--dry-run] [--now] [--observe-runtime] [--observe-cloudflare] [--observe-ses] [--json]`
+- `homesrvctl daemon run [--interval-seconds SECONDS] [--once] [--db-path PATH] [--config-path PATH] [--observe-runtime] [--observe-cloudflare] [--json] [--quiet]`
+- `homesrvctl daemon install [--interval-seconds SECONDS] [--db-path PATH] [--config-path PATH] [--unit-name NAME] [--force] [--dry-run] [--now] [--observe-runtime] [--observe-cloudflare] [--json]`
 - `homesrvctl daemon uninstall [--unit-name NAME] [--force] [--dry-run] [--json]`
 - `homesrvctl daemon start|stop|restart [--unit-name NAME] [--json]`
 - `homesrvctl daemon logs [--unit-name NAME] [--lines N] [--json]`

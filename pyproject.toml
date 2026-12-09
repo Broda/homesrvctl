@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "homesrvctl"
-version = "0.5.0"
+version = "0.6.0"
 description = "CLI for managing a home-server hosting platform backed by Cloudflare Tunnel, Traefik, and Docker Compose."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -35,9 +35,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-aws = [
-  "boto3>=1.34",
-]
 dev = [
   "build>=1.2",
   "pytest>=8.0",

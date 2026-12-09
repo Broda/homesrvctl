@@ -19,15 +19,15 @@
 | `cloudflared` | `homesrvctl/cloudflared.py`, `homesrvctl/cloudflared_service.py` | Ingress YAML parsing/reconciliation/validation; Docker Compose & systemd runtime detection, setup alignment, restart/reload/logs |
 | Bootstrap | `homesrvctl/bootstrap.py` | Explicit Debian/Ubuntu host bootstrap slices (`assess`, `runtime`, `tunnel`, `wiring`, `validate`) |
 | Scaffolds & adoption | `homesrvctl/templates/`, `homesrvctl/template_catalog.py`, `homesrvctl/adoption.py` | Jinja2 rendering, template registry & packaging manifest, read-only source detection, non-invasive hosting wrappers |
-| Services | `homesrvctl/services/` | Reusable Typer-independent logic: stack listing/refresh, read-only `site_catalog`, `observers` (local runtime, Cloudflare, SES), read-only `daemon` + systemd unit management, `operations` history |
+| Services | `homesrvctl/services/` | Reusable Typer-independent logic: stack listing/refresh, read-only `site_catalog`, `observers` (local runtime, Cloudflare), read-only `daemon` + systemd unit management, `operations` history |
 | State store | `homesrvctl/state/` | SQLite schema, connection helpers, and store CRUD (`~/.local/share/homesrvctl/homesrvctl.db`) |
 | Terminal UI | `homesrvctl/tui/` | Textual app (`app.py`), modal prompts (`prompts.py`), and JSON-backed CLI loader/renderers (`data.py`); lazily imported by `commands/tui_cmd.py` |
 | Shared utilities | `homesrvctl/shell.py`, `homesrvctl/utils.py` | Subprocess execution, hostname validation, filesystem helpers, JSON `schema_version` wrapper |
 
 ## Design Invariants
 
-- **Authoritative sources vs. cache**: config files, stack directories, and live systems (Docker, `cloudflared`, Cloudflare, AWS) are always authoritative. SQLite is a rebuildable cache and history log; deleting it must never break CLI workflows.
-- **No secrets persisted or leaked**: SQLite, observer snapshots, operation records, and `sites` catalog output must never store or emit API tokens, AWS/SMTP credentials, `.env` contents, or Compose `environment` values.
+- **Authoritative sources vs. cache**: config files, stack directories, and live systems (Docker, `cloudflared`, Cloudflare) are always authoritative. SQLite is a rebuildable cache and history log; deleting it must never break CLI workflows.
+- **No secrets persisted or leaked**: SQLite, observer snapshots, operation records, and `sites` catalog output must never store or emit API tokens, credentials, `.env` contents, or Compose `environment` values.
 - **Read-only control-plane boundaries**: `sites`, `observe`, and `daemon` are strictly read-only. They inspect local/provider state and plan guarded operations without running Docker or provider mutations.
 - **Explicit, guarded mutations**: mutation commands remain explicit, convergent, and operator-invoked (with `--dry-run` / `--json`); background mutation workers remain out of scope.
 - **TUI boundary**: the TUI consumes existing JSON CLI surfaces rather than reaching into lower-level internals directly, keeping CLI and TUI behavior aligned.
