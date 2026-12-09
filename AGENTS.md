@@ -1,88 +1,43 @@
 # Development Guide
 
-This file is a lightweight development contract for this repository. It is intentionally much simpler than a full governance framework.
+Repository guide for `homesrvctl` (Python 3.14, `uv`, Typer CLI + Textual TUI).
 
-## Before Meaningful Changes
-
-Check:
-- [`ROADMAP.md`](ROADMAP.md)
-- [`ARCHITECTURE.md`](ARCHITECTURE.md)
-- [`CHANGELOG.md`](CHANGELOG.md)
-- [`FILE_MAP.md`](FILE_MAP.md)
-
-The goal is not ceremony. The goal is to avoid making structural or user-visible changes blindly.
-
-## Scope Discipline
-
-Before implementing a non-trivial change:
-- identify the milestone or task it belongs to
-- keep the slice narrow
-- avoid bundling unrelated cleanups into the same change
-
-## Public Contract Discipline
-
-Treat these as public contracts:
-- CLI command names and major flags
-- JSON output shapes
-- config file formats
-- stack-local `homesrvctl.yml` format
-- documented scaffold output layout
-
-If one of these changes:
-- update tests
-- update docs
-- update `CHANGELOG.md`
-
-## Documentation Update Rules
-
-Update the relevant docs when they are affected:
-- [`README.md`](README.md) for public usage changes
-- [`CHANGELOG.md`](CHANGELOG.md) for user-visible changes
-- [`ROADMAP.md`](ROADMAP.md) when milestone scope changes
-- [`ARCHITECTURE.md`](ARCHITECTURE.md) when structure or ownership changes
-- [`FILE_MAP.md`](FILE_MAP.md) when repo layout changes materially
-- [`PROJECT_CONTEXT.md`](PROJECT_CONTEXT.md) when core development assumptions change
-
-For code changes that affect public behavior, operator workflows, configuration, scaffolding, commands, or releases:
-- update the relevant repo docs in the same slice
-- update the GitHub wiki in the same slice when the change affects user-facing guidance
-- prefer committing code and the matching docs/wiki updates together rather than treating docs as a later cleanup
-- when a sibling wiki checkout exists at `../homesrvctl.wiki`, run `scripts/check_wiki_sync.sh` before closing the slice
-
-## Verification Expectations
-
-Run the standard local verification commands when they are relevant:
+## Verification
 
 ```bash
-uv run python -m compileall homesrvctl tests
+uv sync --extra dev
+uv run ruff check homesrvctl tests
+uv run python -m compileall -q homesrvctl tests
 uv run pytest -q
-uv build
+uv build  # when packaging, release, or metadata changes
 ```
 
-At minimum:
-- run compile plus tests for code changes
-- run the build step when packaging, release, or metadata changes are involved
-- run `scripts/check_wiki_sync.sh` when user-facing behavior, scaffolds, commands, or docs changed and a sibling wiki checkout is present
-- after pushing commits or tags that trigger GitHub Actions, watch the triggered workflow run with `gh run watch --exit-status` or equivalent and report whether CI completed successfully; if CI fails, inspect the failing logs before handing the task back
+- Run lint, compile, and tests for all code changes.
+- After pushing commits or tags that trigger GitHub Actions, watch the run with `gh run watch --exit-status` and inspect logs if it fails.
 
-## Architectural Boundaries
+## Public Contracts
 
-- Command modules should orchestrate rather than reimplement lower-level helpers.
-- Cloudflare API behavior belongs in `homesrvctl/cloudflare.py`.
-- `cloudflared` config/runtime behavior belongs in `homesrvctl/cloudflared.py` and `homesrvctl/cloudflared_service.py`.
-- Config shape and resolution belong in `homesrvctl/config.py` and `homesrvctl/models.py`.
-- Template families should stay organized under `homesrvctl/templates/`.
+Treat these as stable interfaces—update tests, `README.md`, and `CHANGELOG.md` when they change:
 
-## Working Style
+- CLI command names and major flags
+- JSON output shapes (all include top-level `schema_version`)
+- `~/.config/homesrvctl/config.yml` and `~/.config/homesrvctl/sites.yaml` formats
+- Stack-local `<stack>/homesrvctl.yml` format
+- Documented scaffold output layouts
 
-- Prefer convergent, idempotent behavior for mutation commands.
-- Prefer explicit output over clever output.
-- Prefer a small number of clear flags over overlapping modes.
-- Prefer adding regression tests when a command gains:
-  - a new runtime branch
-  - a new output mode
-  - a new public contract surface
+## Architecture & Invariants
 
-## Rule Of Thumb
+See [`ARCHITECTURE.md`](ARCHITECTURE.md) for layer ownership. Key rules:
 
-Keep the project structured enough to avoid drift, but lightweight enough that the structure does not become the project.
+- **Thin commands**: `homesrvctl/commands/` orchestrates and formats output; business logic lives in `services/`, `cloudflare.py`, `cloudflared.py`, `cloudflared_service.py`, `config.py`, and `models.py`.
+- **Convergent mutations**: prefer idempotent mutation commands with `--dry-run` and `--json`. Never prompt for `sudo`.
+- **Rebuildable state, no secrets**: SQLite (`homesrvctl/state/`) is a rebuildable cache/history, never the source of truth, and must not store tokens, credentials, or plan contents.
+- **Strict read-only surfaces**: `sites`, `observe`, and `daemon` must not mutate stacks/providers, read `.env` files, or emit Compose `environment` values.
+- **Guarded OpenTofu**: `infra apply` is foreground-only and saved-plan-only (no destroy/import/background apply).
+- **Narrow scaffolds**: keep templates small, deployable hosting baselines (`rust-react-postgres` is the single deliberate full-stack exception), registered in `homesrvctl/template_catalog.py`.
+
+## Documentation
+
+- Update `CHANGELOG.md` for user-visible changes and `README.md` for public usage changes.
+- Update `ARCHITECTURE.md` only when module boundaries or invariants change, and `ROADMAP.md` when project priorities change.
+- Sibling GitHub wiki updates (`../homesrvctl.wiki`) are **optional** and only needed after major feature pushes or releases (`scripts/check_wiki_sync.sh` is available as an optional check).

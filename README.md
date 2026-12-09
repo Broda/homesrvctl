@@ -98,11 +98,11 @@ Detailed operator guides live in the project wiki:
 
 Repo-maintenance docs:
 
-- [`PROJECT_CONTEXT.md`](PROJECT_CONTEXT.md) records scope, assumptions, and verification commands.
-- [`ARCHITECTURE.md`](ARCHITECTURE.md) records module boundaries and public contracts.
-- [`ROADMAP.md`](ROADMAP.md) records current and proposed work.
+- [`ARCHITECTURE.md`](ARCHITECTURE.md) records module boundaries, invariants, and public contracts.
+- [`ROADMAP.md`](ROADMAP.md) records current and upcoming work.
 - [`CHANGELOG.md`](CHANGELOG.md) records user-facing changes.
 - [`RELEASING.md`](RELEASING.md) records the tagged release process.
+- [`AGENTS.md`](AGENTS.md) records development commands and agent guidelines.
 
 ## Quick Start
 

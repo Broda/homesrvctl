@@ -9,6 +9,7 @@ The format is loosely based on Keep a Changelog, but kept simple for this projec
 ## Unreleased
 
 ### Changed
+- Streamlined repository agent/maintenance docs (`AGENTS.md`, `CLAUDE.md`, `ARCHITECTURE.md`, `ROADMAP.md`), removed redundant `FILE_MAP.md` and `PROJECT_CONTEXT.md`, and made GitHub wiki updates optional for major feature pushes/releases.
 - Updated Python tooling to target Python 3.14 locally (`.python-version`, `pyproject.toml` classifiers), streamlined CI into a single Python 3.14 workflow (`ci.yml`) with `ruff` lint checks and concurrency cancellation, removed the redundant `python-checks.yml` wrapper, and path-filtered Node/React container checks to template changes.
 - Made Docker Compose–managed `cloudflared` a first-class, preferred runtime across `cloudflared status`, `cloudflared setup`, `cloudflared restart`, `validate`, observers, and `bootstrap wiring` (defaulting to `--runtime docker` while preserving `--runtime systemd`).
 - Hardened `bootstrap runtime` Traefik Compose generation so both web (`127.0.0.1:80:80`) and dashboard/API (`127.0.0.1:8081:8080`) ports bind to loopback only, created `apps_root`/`volumes_root` during runtime bootstrap, and updated outdated Raspberry Pi–specific copy to general Debian/Ubuntu Linux servers.
