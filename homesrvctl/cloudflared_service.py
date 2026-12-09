@@ -594,6 +594,8 @@ def render_cloudflared_compose(
 
     command_lines = [
         "      - --no-autoupdate",
+        "      - --metrics",
+        "      - 127.0.0.1:20241",
         "      - --config",
         f"      - {config_path}",
         "      - tunnel",

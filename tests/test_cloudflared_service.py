@@ -473,6 +473,7 @@ def test_render_cloudflared_compose_includes_mounts_and_optional_token_file(tmp_
 
     assert f"image: {cloudflared_service.CLOUDFLARED_DOCKER_IMAGE}" in rendered
     assert "network_mode: host" in rendered
+    assert "      - --metrics\n      - 127.0.0.1:20241" in rendered
     assert f"./config.yml:{config_path}:ro" in rendered
     assert f"./tunnel.json:{credentials_path}:ro" in rendered
     assert "./tunnel.token:/run/secrets/tunnel-token:ro" in rendered
